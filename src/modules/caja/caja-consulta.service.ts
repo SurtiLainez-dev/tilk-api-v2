@@ -7,6 +7,7 @@ import {
 
 import { DataSource } from 'typeorm';
 import { fechaHonduras } from '../../common/helpers/fecha.helper.js';
+import { esDevolucionCajaChica } from './devolucion-caja-chica.js';
 
 // ============================================
 // INTERFACES
@@ -165,7 +166,7 @@ export class CajaConsultaService {
     // ============================================
 
 
-    private clasificar(tipoDocumento: number, tipo: number): ClasificacionMovimiento {
+    private clasificar(tipoDocumento: number, tipo: number, formaPago: number): ClasificacionMovimiento {
         const documentos: Record<number, { codigo: string; nombre: string }> = {
             1: { codigo: 'FACTURA_COMPRA', nombre: 'Factura de compra' },
             2: { codigo: 'ABONO_CUENTA', nombre: 'Recibo de abono de cuenta' },
@@ -175,6 +176,18 @@ export class CajaConsultaService {
         };
 
         const documento = documentos[tipoDocumento];
+
+        if (esDevolucionCajaChica(tipoDocumento, tipo, formaPago)) {
+            return { codigo: 'DEVOLUCION_CAJA_CHICA', nombre: 'Devolución de Caja Chica', efecto: 'INGRESO' };
+        }
+
+        if (tipoDocumento === 7) {
+            return { codigo: 'CIERRE_CAJA', nombre: 'Cierre de caja', efecto: 'NEUTRO' };
+        }
+
+        if (formaPago === 12) {
+            return { codigo: 'NOTA_CREDITO', nombre: 'Nota de crédito', efecto: 'NEUTRO' };
+        }
 
         if (tipoDocumento === 6 && tipo === 0) {
             return {
@@ -405,7 +418,7 @@ hc.fecha DESC,
             const tipoDocumento = this.numero(movimiento.tipo_documento);
             const tipo = this.numero(movimiento.tipo);
             const monto = this.numero(movimiento.total);
-            const clasificacion = this.clasificar(tipoDocumento, tipo);
+            const clasificacion = this.clasificar(tipoDocumento, tipo, this.numero(movimiento.forma_pago_id));
 
             let impactoSaldo = 0;
 

@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, InternalServerErrorException } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
+import { esDevolucionCajaChica } from './devolucion-caja-chica.js';
 
 export interface TotalesCierreCaja {
     total: number;
@@ -63,7 +64,7 @@ export class CajaCierresConsultaService {
             if (tipo === 0) {
 
                 // Efectivo
-                if (formaPago === 3) {
+                if (formaPago === 3 || esDevolucionCajaChica(documento, tipo, formaPago)) {
                     total += monto;
                     ingreso += monto;
                     continue;
