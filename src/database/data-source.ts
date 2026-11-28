@@ -1,4 +1,3 @@
-
 import 'reflect-metadata';
 import 'dotenv/config';
 
@@ -31,6 +30,9 @@ export default new DataSource({
     charset: 'utf8mb4',
     timezone: '-06:00',
 
+    supportBigNumbers: true,
+    bigNumberStrings: true,
+
     ssl: useSsl
         ? {
             ca: readFileSync(
@@ -50,6 +52,7 @@ export default new DataSource({
     ],
 
     migrationsTableName: 'nest_migrations',
+    migrationsTransactionMode: 'none',
 
     synchronize: false,
     migrationsRun: false,

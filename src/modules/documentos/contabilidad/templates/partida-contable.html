@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Partida {{CORRELATIVO}}</title>
+<style>
+@page { size: Letter; margin: 36pt 42pt 46pt; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 9pt/1.28 Arial, sans-serif; color: #151515; overflow-wrap: anywhere; }
+header { display: grid; grid-template-columns: 92pt 1fr 126pt; align-items: start; gap: 8pt; padding-bottom: 13pt; border-bottom: 1pt solid; }
+header img { width: 88pt; }
+header h1 { margin: 0; font-size: 19pt; }
+.empresa { text-align: center; }
+.rotulo { text-align: right; }
+.rotulo strong { display: block; font-size: 11pt; margin-bottom: 5pt; }
+.marca { position: fixed; z-index: -1; opacity: .06; width: 400pt; top: 210pt; left: 64pt; }
+dl { display: grid; grid-template-columns: 72pt 1fr 75pt 1fr; column-gap: 5pt; row-gap: 5pt; margin: 10pt 0 0; }
+dt { font-weight: bold; color: #464646; }
+dd { margin: 0; }
+.concepto { display: grid; grid-template-columns: 77pt 1fr; margin: 6pt 0 10pt; }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+thead { display: table-header-group; }
+thead th { border-block: .8pt solid #161616; text-align: left; }
+td, th { padding: 4pt 7pt; vertical-align: top; border-right: .45pt solid #b6b6b6; }
+td:last-child, th:last-child { border-right: none; }
+tr { break-inside: avoid; }
+.movimiento { font-size: 8.5pt; }
+.detalle { display: block; font-size: 8pt; color: #484848; }
+.haber .cuenta { padding-left: 18pt; }
+.monto { text-align: right; font: 8pt 'Courier New', monospace; white-space: nowrap; }
+thead .monto { font: bold 8.5pt Arial, sans-serif; }
+.fin td { border: 0; padding: 9pt 0; color: #484848; }
+.fin span { display: flex; align-items: center; gap: 8pt; font-size: 8pt; }
+.fin span::before, .fin span::after { content: ''; border-top: .6pt dashed #555; flex: 1; }
+.espacio td { height: max(0pt, calc(247pt - var(--filas) * 18pt)); padding: 0; }
+.totales td { border-top: .7pt solid; border-bottom: 2pt double; font-weight: bold; padding-block: 6pt; }
+.cierre { break-inside: avoid; }
+.observaciones { border: .6pt solid #b6b6b6; padding: 6pt 9pt; margin-top: 11pt; }
+.observaciones p { margin: 5pt 0 0; border-bottom: .5pt solid #b6b6b6; min-height: 13pt; font-size: 8.5pt; }
+.firmas { display: flex; gap: 28pt; margin: 28pt 0 12pt; }
+.firmas div { flex: 1; border-top: .65pt solid #484848; text-align: center; padding-top: 5pt; }
+footer { border-top: .5pt solid #b6b6b6; color: #484848; font-size: 8pt; padding-top: 5pt; }
+</style>
+</head>
+<body>
+<img class="marca" src="{{LOGO}}" alt="">
+<header>
+  <img src="{{LOGO}}" alt="Surtidora Lainez">
+  <div class="empresa"><h1>Surtidora Lainez</h1>Departamento de Contabilidad</div>
+  <div class="rotulo"><strong>Partida contable</strong>{{CORRELATIVO}}</div>
+</header>
+<dl>
+  <dt>Fecha</dt><dd>{{FECHA}}</dd><dt>Estado</dt><dd>{{ESTADO}}</dd>
+  <dt>Sucursal</dt><dd>{{SUCURSAL}}</dd><dt>Registró</dt><dd>{{USUARIO}}</dd>
+  <dt>Operación</dt><dd>{{OPERACION}}</dd><dt>Módulo</dt><dd>{{MODULO}}</dd>
+  <dt>Referencia</dt><dd>{{REFERENCIA}}</dd><dt>Partida original</dt><dd>{{ORIGINAL}}</dd>
+</dl>
+<div class="concepto"><strong>Concepto</strong><span>{{CONCEPTO}}</span></div>
+<table style="--filas:{{NUM_FILAS}}">
+  <colgroup><col style="width:18%"><col style="width:42%"><col style="width:20%"><col style="width:20%"></colgroup>
+  <thead><tr><th>Código</th><th>Cuenta y detalle</th><th class="monto">Debe</th><th class="monto">Haber</th></tr></thead>
+  <tbody>{{MOVIMIENTOS}}</tbody>
+  <tbody class="cierre">
+    <tr class="fin"><td colspan="4"><span>Fin de esta operación</span></td></tr>
+    <tr class="espacio" aria-hidden="true"><td></td><td></td><td></td><td></td></tr>
+    <tr class="totales"><td colspan="2">Totales</td><td class="monto">{{DEBE}}</td><td class="monto">{{HABER}}</td></tr>
+  </tbody>
+</table>
+<section class="cierre">
+  <section class="observaciones"><strong>Observaciones</strong><p>Nombre y cargo del tercer firmante</p><p></p></section>
+  <section class="firmas"><div>Contador</div><div>Gerente General</div><div>Tercero</div></section>
+  <footer><strong>Documento generado por Tilk | Documento interno de Surtidora Lainez</strong><br>Cualquier reproducción o distribución sin autorización constituye una falta muy grave.</footer>
+</section>
+</body>
+</html>

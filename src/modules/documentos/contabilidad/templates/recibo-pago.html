@@ -1,0 +1,578 @@
+
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <title>Recibo de pago {{CORRELATIVO}}</title>
+
+    <style>
+        @page {
+            size: Letter;
+            margin: 30pt 36pt;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            color: #20252b;
+            font: 9pt/1.35 Arial, Helvetica, sans-serif;
+            overflow-wrap: anywhere;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+
+        /* ENCABEZADO */
+
+        .encabezado {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            border-bottom: 1.5pt solid #243b53;
+        }
+
+        .encabezado td {
+            vertical-align: middle;
+            padding: 0 0 10pt;
+        }
+
+        .encabezado-logo {
+            width: 24%;
+        }
+
+        .encabezado-logo img {
+            display: block;
+            width: 105pt;
+            max-width: 100%;
+            max-height: 55pt;
+            object-fit: contain;
+            object-position: left center;
+        }
+
+        .encabezado-empresa {
+            width: 35%;
+            text-align: center;
+        }
+
+        .empresa-nombre {
+            font-size: 12pt;
+            font-weight: bold;
+            color: #243b53;
+        }
+
+        .empresa-departamento {
+            margin-top: 3pt;
+            font-size: 7.5pt;
+            color: #64748b;
+        }
+
+        .encabezado-documento {
+            width: 41%;
+            text-align: right;
+        }
+
+        .documento-titulo {
+            margin: 0;
+            font-size: 17pt;
+            font-weight: bold;
+            color: #243b53;
+            line-height: 1.2;
+        }
+
+        .documento-correlativo {
+            margin-top: 4pt;
+            font-size: 10pt;
+            font-weight: bold;
+        }
+
+        /* LUGAR Y FECHA */
+
+        .emision {
+            padding: 9pt 0;
+            border-bottom: 0.6pt dashed #94a3b8;
+            font-size: 8.5pt;
+            line-height: 1.4;
+        }
+
+        .emision-etiqueta {
+            font-weight: bold;
+        }
+
+        .emision-valor {
+            white-space: pre-wrap;
+        }
+
+        /* BENEFICIARIO Y RESPONSABLE */
+
+        .informacion {
+            padding: 9pt 0;
+        }
+
+        .informacion-fila {
+            display: table;
+            width: 100%;
+            table-layout: fixed;
+            margin: 3pt 0;
+        }
+
+        .informacion-etiqueta {
+            display: table-cell;
+            width: 85pt;
+            font-weight: bold;
+            vertical-align: top;
+        }
+
+        .informacion-valor {
+            display: table-cell;
+            vertical-align: top;
+            font-size: 9.5pt;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .beneficiario {
+            font-weight: bold;
+        }
+
+        /* TABLA PRINCIPAL */
+
+        .recibo-tabla {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+            border: 0.8pt solid #64748b;
+        }
+
+        .col-concepto {
+            width: 74%;
+        }
+
+        .col-importe {
+            width: 26%;
+        }
+
+        .recibo-tabla th,
+        .recibo-tabla td {
+            border: 0.6pt solid #64748b;
+        }
+
+        .recibo-tabla thead th {
+            padding: 6pt 9pt;
+            background: #e9eef3;
+            color: #243b53;
+            font-size: 9pt;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+
+        .concepto-titulo {
+            text-align: left;
+        }
+
+        .importe-titulo {
+            text-align: right;
+        }
+
+        /* CONCEPTO E IMPORTE */
+
+        .concepto-celda {
+            height: 75pt;
+            padding: 9pt;
+            vertical-align: top;
+        }
+
+        .concepto-texto {
+            margin: 0;
+            font-size: 10pt;
+            line-height: 1.45;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .importe-celda {
+            padding: 9pt;
+            text-align: right;
+            vertical-align: top;
+        }
+
+        .importe-valor {
+            font-size: 11pt;
+            font-weight: bold;
+            overflow-wrap: anywhere;
+        }
+
+        /* AUTORIZACIÓN */
+
+        .autorizacion-celda {
+            padding: 8pt 9pt;
+            vertical-align: top;
+        }
+
+        .autorizacion-titulo {
+            margin: 0 0 3pt;
+            font-size: 8.5pt;
+            font-weight: bold;
+            color: #243b53;
+        }
+
+        .autorizacion-valor {
+            margin: 0 0 5pt;
+            font-size: 9pt;
+            font-weight: bold;
+            white-space: pre-wrap;
+        }
+
+        .diligencia {
+            margin: 0 0 5pt;
+            font-size: 8.5pt;
+            line-height: 1.4;
+            white-space: pre-wrap;
+        }
+
+        .diligencia strong {
+            font-size: 8pt;
+        }
+
+        .auditoria {
+            margin-top: 5pt;
+            padding-top: 5pt;
+            border-top: 0.5pt dashed #cbd5e1;
+            color: #475569;
+            font-size: 7pt;
+            line-height: 1.4;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        /* TOTAL */
+
+        .total-celda {
+            padding: 10pt 9pt;
+            background: #f1f5f9;
+            text-align: right;
+            vertical-align: middle;
+        }
+
+        .total-etiqueta {
+            display: block;
+            margin-bottom: 5pt;
+            font-size: 8pt;
+            font-weight: bold;
+            color: #475569;
+        }
+
+        .total-valor {
+            display: block;
+            font-size: 17pt;
+            font-weight: bold;
+            color: #243b53;
+            line-height: 1.2;
+            overflow-wrap: anywhere;
+        }
+
+        /* ESTADO */
+
+        .estado-celda {
+            padding: 6pt 9pt;
+            font-size: 8.5pt;
+        }
+
+        .estado-etiqueta {
+            font-weight: bold;
+        }
+
+        .estado-valor {
+            margin-left: 5pt;
+            font-weight: bold;
+            color: #243b53;
+        }
+
+        /* FIRMA */
+
+        .firmas {
+            padding-top: 28pt;
+            padding-bottom: 10pt;
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+
+        .firma {
+            width: 220pt;
+            max-width: 100%;
+            margin: 0 auto;
+            padding-top: 4pt;
+            border-top: 0.7pt solid #334155;
+            text-align: center;
+            font-size: 8pt;
+        }
+
+        /* PIE DE DOCUMENTO */
+
+        footer {
+            margin-top: 6pt;
+            padding-top: 6pt;
+            border-top: 0.5pt solid #cbd5e1;
+            text-align: center;
+            color: #64748b;
+            font-size: 7pt;
+        }
+
+        /* CONTROL DE PAGINACIÓN */
+
+        header,
+        .emision,
+        .informacion,
+        .firmas,
+        footer {
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+
+        thead {
+            display: table-header-group;
+        }
+
+        /* MODO COMPACTO */
+
+        .compacto {
+            font-size: 8pt;
+            line-height: 1.2;
+        }
+
+        .compacto .encabezado td {
+            padding-bottom: 7pt;
+        }
+
+        .compacto .encabezado-logo img {
+            width: 90pt;
+            max-height: 42pt;
+        }
+
+        .compacto .empresa-nombre {
+            font-size: 10pt;
+        }
+
+        .compacto .documento-titulo {
+            font-size: 15pt;
+        }
+
+        .compacto .emision,
+        .compacto .informacion {
+            padding: 6pt 0;
+        }
+
+        .compacto .informacion-valor {
+            font-size: 8.5pt;
+        }
+
+        .compacto .recibo-tabla thead th {
+            padding: 4pt 7pt;
+            font-size: 8pt;
+        }
+
+        .compacto .concepto-celda {
+            height: 45pt;
+            padding: 6pt 7pt;
+        }
+
+        .compacto .concepto-texto {
+            font-size: 8.5pt;
+            line-height: 1.3;
+        }
+
+        .compacto .importe-celda {
+            padding: 6pt 7pt;
+        }
+
+        .compacto .autorizacion-celda {
+            padding: 6pt 7pt;
+        }
+
+        .compacto .autorizacion-valor {
+            font-size: 8pt;
+        }
+
+        .compacto .diligencia {
+            font-size: 8pt;
+        }
+
+        .compacto .auditoria {
+            font-size: 6.5pt;
+        }
+
+        .compacto .total-valor {
+            font-size: 15pt;
+        }
+
+        .compacto .estado-celda {
+            padding: 4pt 7pt;
+        }
+
+        .compacto .firmas {
+            padding-top: 20pt;
+            padding-bottom: 7pt;
+        }
+    </style>
+</head>
+
+<body class="{{DENSIDAD}}">
+
+<!-- ENCABEZADO -->
+
+<header>
+    <table class="encabezado">
+        <tr>
+
+            <td class="encabezado-logo">
+                <img src="{{LOGO}}" alt="Surtidora Lainez">
+            </td>
+
+            <td class="encabezado-empresa">
+                <div class="empresa-nombre">
+                    SURTIDORA LAINEZ
+                </div>
+                <div class="empresa-departamento">
+                    Departamento de Contabilidad
+                </div>
+            </td>
+
+            <td class="encabezado-documento">
+                <h1 class="documento-titulo">
+                    RECIBO DE PAGO
+                </h1>
+                <div class="documento-correlativo">
+                    N.º {{CORRELATIVO}}
+                </div>
+            </td>
+
+        </tr>
+    </table>
+</header>
+
+<main>
+
+    <!-- LUGAR Y FECHA -->
+
+    <div class="emision">
+        <span class="emision-etiqueta">Lugar y fecha de emisión:</span>
+        <span class="emision-valor">{{LUGAR_FECHA}}</span>
+    </div>
+
+    <!-- INFORMACIÓN DEL BENEFICIARIO -->
+
+    <section class="informacion">
+
+        <div class="informacion-fila">
+                <span class="informacion-etiqueta">
+                    A nombre de:
+                </span>
+            <span class="informacion-valor beneficiario">{{BENEFICIARIO}}</span>
+        </div>
+
+        <div class="informacion-fila">
+                <span class="informacion-etiqueta">
+                    Pagado por:
+                </span>
+            <span class="informacion-valor">{{PAGADO_POR}}</span>
+        </div>
+
+        <div class="informacion-fila">
+            <span class="informacion-etiqueta">Tipo de gasto:</span>
+            <span class="informacion-valor">{{TIPO_GASTO}}</span>
+        </div>
+
+        <div class="informacion-fila">
+            <span class="informacion-etiqueta">Solicitado por:</span>
+            <span class="informacion-valor">{{SOLICITANTE}}</span>
+        </div>
+
+    </section>
+
+    <!-- TABLA DEL RECIBO -->
+
+    <table class="recibo-tabla">
+
+        <colgroup>
+            <col class="col-concepto">
+            <col class="col-importe">
+        </colgroup>
+
+        <thead>
+        <tr>
+            <th class="concepto-titulo">Concepto</th>
+            <th class="importe-titulo">Importe</th>
+        </tr>
+        </thead>
+
+        <tbody>
+
+        <!-- CONCEPTO E IMPORTE -->
+
+        <tr>
+
+            <td class="concepto-celda">
+                <p class="concepto-texto">{{CONCEPTO}}</p>
+            </td>
+
+            <td class="importe-celda">
+                <span class="importe-valor">{{IMPORTE}}</span>
+            </td>
+
+        </tr>
+
+        <!-- AUTORIZACIÓN Y TOTAL -->
+
+        <tr>
+
+            <td class="autorizacion-celda">
+
+                <div class="autorizacion-titulo">
+                    Autorizado por:
+                </div>
+
+                <p class="autorizacion-valor">{{AUTORIZADO}}</p>
+
+                <p class="diligencia"><strong>Debida diligencia:</strong> {{COMENTARIO}}</p>
+
+                <div class="auditoria">{{AUDITORIA}}</div>
+
+            </td>
+
+            <td class="total-celda" rowspan="2">
+
+                        <span class="total-etiqueta">
+                            TOTAL PAGADO
+                        </span>
+
+                <span class="total-valor">{{IMPORTE}}</span>
+
+            </td>
+
+        </tr>
+
+        <!-- ESTADO -->
+
+        </tbody>
+
+    </table>
+
+    <!-- FIRMA -->
+
+    <section class="firmas">
+        <div class="firma">
+            Firma / Huella / DNI
+        </div>
+    </section>
+
+</main>
+
+<!-- PIE DEL DOCUMENTO -->
+
+<footer>
+    Documento generado por Tilk · Documento interno de Surtidora Lainez
+</footer>
+
+</body>
+</html>

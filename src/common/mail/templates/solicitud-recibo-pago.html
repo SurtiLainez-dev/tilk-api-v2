@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Solicitud de recibo de pago</title>
+</head>
+<body style="margin:0;background-color:#edf1f5;color:#1b293b;font-family:Arial,sans-serif;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#edf1f5;">
+    <tr><td align="center" style="padding:28px 12px;">
+      <!--[if mso]><table role="presentation" width="600" align="center"><tr><td><![endif]-->
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background-color:#fff;border:1px solid #d9e1e8;border-radius:14px;">
+        <tr><td bgcolor="#14304b" style="padding:23px 28px;color:#fff;border-radius:13px 13px 0 0;border-bottom:4px solid #cb953d;">
+          <div style="font-size:21px;font-weight:bold;">Surtidora Lainez</div>
+          <div style="margin-top:5px;color:#d6e3ed;font-size:13px;">Departamento de Contabilidad</div>
+        </td></tr>
+        <tr><td style="padding:27px 28px 30px;">
+          <h1 style="margin:0 0 14px;color:#14304b;font-size:25px;line-height:1.25;">Solicitud de recibo de pago</h1>
+          <p style="margin:0 0 22px;font-size:15px;line-height:1.55;">Hola. <strong>{{USUARIO}}</strong> solicita la aprobación de un recibo para respaldar un gasto de Caja Chica.</p>
+          <table width="100%" cellspacing="0" cellpadding="0" style="background-color:#f4f7fa;border:1px solid #dbe3ec;font-size:14px;line-height:1.45;">
+            <tr><th align="left" scope="row" style="padding:11px 12px;border-bottom:1px solid #dbe3ec;">Recibo</th><td style="padding:11px 12px;border-bottom:1px solid #dbe3ec;">{{RECIBO}}</td></tr>
+            <tr><th align="left" scope="row" style="padding:11px 12px;border-bottom:1px solid #dbe3ec;">Sucursal</th><td style="padding:11px 12px;border-bottom:1px solid #dbe3ec;">{{SUCURSAL}}</td></tr>
+            <tr><th align="left" scope="row" style="padding:11px 12px;border-bottom:1px solid #dbe3ec;">Caja</th><td style="padding:11px 12px;border-bottom:1px solid #dbe3ec;">{{CAJA}}</td></tr>
+            <tr><th align="left" scope="row" style="padding:11px 12px;">Importe</th><td style="padding:11px 12px;color:#14304b;font-size:17px;font-weight:bold;">L {{IMPORTE}}</td></tr>
+          </table>
+          <table role="presentation" cellspacing="0" cellpadding="0" style="margin-top:24px;">
+            <tr><td bgcolor="#14304b" style="border-radius:6px;">
+              <a href="{{URL}}" style="display:inline-block;border:1px solid #14304b;padding:12px 19px;color:#fff;font-size:15px;font-weight:bold;text-decoration:none;">Revisar solicitud en Tilk</a>
+            </td></tr>
+          </table>
+          <p style="margin:18px 0 0;color:#45576a;font-size:13px;line-height:1.5;">Abre el enlace para revisar el recibo. Para aprobarlo o rechazarlo, confirma tu correo y contraseña de Tilk. El enlace vence en 72 horas.</p>
+        </td></tr>
+        <tr><td style="padding:15px 28px;border-top:1px solid #dbe3ec;color:#45576a;font-size:12px;line-height:1.4;">Notificación automática de Tilk · Surtidora Lainez</td></tr>
+      </table>
+      <!--[if mso]></td></tr></table><![endif]-->
+    </td></tr>
+  </table>
+</body>
+</html>
+

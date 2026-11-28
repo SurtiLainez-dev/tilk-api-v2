@@ -1,0 +1,1 @@
+export const CONTABILIDAD_EMPRESA_ID = '1';

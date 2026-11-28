@@ -5,6 +5,9 @@ export class CajaChicas {
   @PrimaryGeneratedColumn({ name: "id", type: "bigint", unsigned: true })
   id!: string;
 
+  @Column({ type: "varchar", length: 36, nullable: true, unique: true })
+  slug!: string | null;
+
   @Column({ name: "nombre", type: "varchar", length: "50" })
   nombre!: string;
 

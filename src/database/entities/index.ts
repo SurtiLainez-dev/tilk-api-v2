@@ -262,3 +262,14 @@ export * from './nota-credito-cliente-aplicaciones.entity.js';
 export * from './nota-credito-cliente-contadores.entitys.js';
 export * from './carrito-compra-regalias.entity.js';
 export * from './carrito-compra-bloqueos.entity.js'
+
+export * from './tk2-ct-cuentas.entity.js';
+export * from './tk2-ct-tipos-gastos.entity.js';
+export * from './tk2-ct-gastos.entity.js';
+export * from './tk2-ct-recibos-pago.entity.js';
+export * from './tk2-ct-movimientos-caja-chica.entity.js';
+export * from './tk2-ct-periodos.entity.js';
+export * from './tk2-ct-secuencias.entity.js';
+export * from './tk2-ct-partidas.entity.js';
+export * from './tk2-ct-movimientos.entity.js';
+export * from './tk2-ct-configuraciones.entity.js';

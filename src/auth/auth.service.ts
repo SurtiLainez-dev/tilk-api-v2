@@ -1,5 +1,6 @@
 
 import {
+    HttpException,
     Injectable,
     ServiceUnavailableException,
     UnauthorizedException,
@@ -25,6 +26,32 @@ export class AuthService {
     constructor(
         private readonly configService: ConfigService,
     ) {}
+
+    async validarCredenciales(email: string, password: string): Promise<AuthenticatedUser> {
+        const baseUrl = this.configService.get<string>('LARAVEL_API_URL');
+        if (!baseUrl) throw new ServiceUnavailableException('La autenticación no está configurada.');
+
+        let response: Response;
+        try {
+            response = await fetch(baseUrl.replace(/\/+$/, '') + '/auth/session/login', {
+                method: 'POST',
+                headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email, password }),
+                signal: AbortSignal.timeout(10000),
+                redirect: 'error',
+            });
+        } catch {
+            throw new ServiceUnavailableException('No se pudo conectar con el servidor de autenticación.');
+        }
+
+        if ([400, 401, 403, 422].includes(response.status)) throw new UnauthorizedException('Correo o contraseña inválidos.');
+        if (response.status === 429) throw new HttpException('Demasiados intentos. Intenta de nuevo más tarde.', 429);
+        if (!response.ok) throw new ServiceUnavailableException('El servidor de autenticación no está disponible.');
+        const resultado = await response.json().catch(() => null) as { success?: { token?: string } } | null;
+        const token = resultado?.success?.token;
+        if (typeof token !== 'string' || !token) throw new UnauthorizedException('No se pudo verificar la identidad.');
+        return this.validarToken(token);
+    }
 
     async validarToken(token: string): Promise<AuthenticatedUser> {
         const baseUrl = this.configService.get<string>('LARAVEL_API_URL');

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Libro Diario</title>
+<style>
+@page { size: Letter; margin: 36pt 42pt 52pt; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 9pt/1.28 Arial, sans-serif; color: #151515; overflow-wrap: anywhere; }
+header { display: grid; grid-template-columns: 92pt 1fr 128pt; gap: 8pt; align-items: start; padding-bottom: 12pt; border-bottom: 1pt solid; }
+header img { width: 86pt; }
+header h1 { margin: 0; font-size: 18pt; }
+.empresa { text-align: center; }
+.rotulo { text-align: right; }
+.rotulo strong { display: block; font-size: 13pt; margin-bottom: 5pt; }
+.marca { position: fixed; z-index: -1; opacity: .055; width: 388pt; top: 220pt; left: 70pt; }
+table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+thead { display: table-header-group; }
+th { text-align: left; border-bottom: .6pt solid #aaa; }
+tr { break-inside: avoid; }
+td, th { padding: 4pt 7pt; vertical-align: top; }
+.descripcion td { padding-top: 10pt; break-after: avoid; }
+.descripcion p { margin: 2pt 0; color: #484848; }
+.movimiento { font-size: 8.5pt; }
+.detalle { display: block; font-size: 8pt; color: #484848; }
+.haber .cuenta { padding-left: 18pt; }
+.monto { text-align: right; font: 8pt 'Courier New', monospace; white-space: nowrap; }
+thead .monto { font: bold 8.5pt Arial, sans-serif; }
+.subtotal td, .total td { border-top: .6pt solid #aaa; font-weight: bold; padding-block: 6pt; }
+.total td { border-bottom: 2pt double #555; }
+footer { margin-top: 14pt; padding-top: 5pt; border-top: .5pt solid #aaa; color: #484848; font-size: 8pt; break-inside: avoid; }
+</style>
+</head>
+<body>
+<img class="marca" src="{{LOGO}}" alt="">
+<header>
+  <img src="{{LOGO}}" alt="Surtidora Lainez">
+  <div class="empresa"><h1>Surtidora Lainez</h1>Departamento de Contabilidad</div>
+  <div class="rotulo"><strong>Libro Diario</strong>{{RANGO}}</div>
+</header>
+<table>
+  <colgroup><col style="width:18%"><col style="width:42%"><col style="width:20%"><col style="width:20%"></colgroup>
+  <thead><tr><th>Código</th><th>Cuenta y detalle</th><th class="monto">Debe</th><th class="monto">Haber</th></tr></thead>
+  {{PARTIDAS}}
+  <tbody><tr class="total"><td colspan="2">Total del rango</td><td class="monto">{{DEBE}}</td><td class="monto">{{HABER}}</td></tr></tbody>
+</table>
+<footer><strong>Documento generado por Tilk | Documento interno de Surtidora Lainez</strong><br>Cualquier reproducción o distribución sin autorización constituye una falta muy grave.</footer>
+</body>
+</html>

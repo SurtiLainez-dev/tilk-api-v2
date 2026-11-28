@@ -12,7 +12,7 @@ import { ColaboradoresModule } from './modules/colaboradores/colaboradores.modul
 import { CuentasModule } from './modules/cuentas/cuentas.module.js';
 import { DocumentosModule } from './modules/documentos/documentos.module.js';
 import { SpacesModule } from './modules/spaces/spaces.module.js';
-
+import { ContabilidadModule } from './modules/contabilidad/contabilidad.module.js';
 // ============================================
 // MÓDULOS - VENTA DE CONTADO
 // ============================================
@@ -55,7 +55,8 @@ import { WhatsappModule } from './modules/whatsapp/whatsapp.module.js';
     PreciosModule,
 
     NotasCreditoClientesModule,
-    VentasModule
+    VentasModule,
+    ContabilidadModule,
   ],
 
   controllers: [

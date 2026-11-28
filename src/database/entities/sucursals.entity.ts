@@ -32,6 +32,12 @@ export class Sucursals {
   @Column({ name: 'isContable', type: 'tinyint', nullable: true })
   isContable!: number | null;
 
+  @Column({ type: 'tinyint', default: 0 })
+  is_contable_tk2!: number;
+
+  @Column({ type: 'bigint', unsigned: true, nullable: true })
+  empresa_contable_tk2_id!: string | null;
+
   @Column({ name: 'cod', type: 'int', nullable: true })
   cod!: number | null;
 

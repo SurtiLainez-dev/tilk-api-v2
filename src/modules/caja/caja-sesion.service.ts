@@ -4,6 +4,7 @@ import {
     UnauthorizedException,
     ForbiddenException,
     NotFoundException,
+    ServiceUnavailableException,
 } from '@nestjs/common';
 
 import { InjectRepository } from '@nestjs/typeorm';
@@ -159,6 +160,28 @@ export class CajaSesionService {
         };
     }
 
+    private async buscarCajaParaLogin(slug: string): Promise<Cajas | null> {
+        for (let intento = 0; intento < 2; intento++) {
+            try {
+                return await this.cajasRepository
+                    .createQueryBuilder('caja')
+                    .addSelect('caja.password')
+                    .where('caja.slug = :slug', { slug })
+                    .getOne();
+            } catch (error) {
+                const falla = error as { code?: string; driverError?: { code?: string } };
+                const codigo = falla?.driverError?.code ?? falla?.code;
+                if (codigo !== 'PROTOCOL_CONNECTION_LOST' && codigo !== 'ECONNRESET' && codigo !== 'ETIMEDOUT') {
+                    throw error;
+                }
+                if (intento === 1) {
+                    throw new ServiceUnavailableException('Se perdió la conexión con la base de datos. Intenta abrir la sesión de Caja nuevamente.');
+                }
+            }
+        }
+        return null;
+    }
+
     async iniciarSesion(
         slug: string,
         password: string,
@@ -171,11 +194,7 @@ export class CajaSesionService {
             );
         }
 
-        const caja = await this.cajasRepository
-            .createQueryBuilder('caja')
-            .addSelect('caja.password')
-            .where('caja.slug = :slug', { slug })
-            .getOne();
+        const caja = await this.buscarCajaParaLogin(slug);
 
         if (!caja) {
             throw new NotFoundException(
