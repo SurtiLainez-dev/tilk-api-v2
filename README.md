@@ -97,6 +97,53 @@ Or do it by hand: create an application and an API key at [observe.nestjs.com](h
 
 The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
 
+## Buzones de Cloudron en Crear usuario
+
+Configura estas variables en el entorno del contenedor de `tilk-api-v2`.
+
+```dotenv
+CLOUDRON_ENABLED=true
+CLOUDRON_BASE_URL=https://my.example.com
+CLOUDRON_API_TOKEN=
+CLOUDRON_API_TIMEOUT=15000
+```
+
+Usa la URL HTTPS del panel y un token con permiso de lectura de dominios de correo y buzones. `CLOUDRON_API_TIMEOUT` se expresa en milisegundos. En el frontend, `NUXT_PUBLIC_API2_BASE` apunta a la misma API v2 que usan los demás módulos.
+
+El selector está disponible para administradores activos. Un buzón libre en Tilk puede seguir teniendo un propietario en Cloudron. Verifica la titularidad y el acceso a la cuenta de Cloudron antes de compartir el enlace de configuración.
+
+Cuando se confirma una reasignación, el usuario anterior se desactiva, sus sesiones OAuth se revocan y su registro conserva un correo de retiro con dominio `.invalid`. Así, el correo real identifica a una sola cuenta al iniciar sesión. Los buzones asociados a cuentas protegidas se muestran como no asignables.
+
+## Enlaces de contraseña
+
+Ejecuta este SQL antes de desplegar el backend actualizado.
+
+```sql
+ALTER TABLE users
+  ADD COLUMN password_reset_hash CHAR(64) NULL,
+  ADD COLUMN password_reset_email VARCHAR(50) NULL,
+  ADD COLUMN password_reset_expires_at DATETIME NULL,
+  ADD COLUMN password_reset_cloudron TINYINT NOT NULL DEFAULT 0,
+  ADD COLUMN password_reset_intentos TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  ADD UNIQUE INDEX users_password_reset_hash_uq (password_reset_hash);
+```
+
+El alta con buzón y la opción **Restablecer contraseña** en administración generan un enlace válido durante 24 horas. Un hash presente indica un cambio pendiente. Durante ese período, el hash de contraseña de Tilk corresponde a un valor aleatorio que se descarta. El enlace permite establecer la contraseña definitiva y se invalida al completarse o al emitir otro.
+
+### Cambio de contraseña en un solo paso
+
+Agrega el identificador del propietario de Cloudron antes de actualizar el backend.
+
+```sql
+ALTER TABLE users
+  ADD COLUMN cloudron_user_id VARCHAR(128) NULL,
+  ADD UNIQUE INDEX users_cloudron_user_id_uq (cloudron_user_id);
+```
+
+Configura `CLOUDRON_SYNC_PASSWORD=true` y utiliza un token de Cloudron con permisos de lectura y escritura. Para una cuenta existente, abre **Administración de usuarios → Configuración → Vincular cuenta de Cloudron**, revisa el propietario que muestra Tilk y confirma. Luego selecciona **Restablecer contraseña**. Al crear una cuenta con un buzón, Tilk registra automáticamente el ID del propietario. El cambio directo requiere una cuenta ordinaria y activa administrada por Cloudron, con un único buzón. Tilk vuelve a comprobar la titularidad antes del cambio. El colaborador escribe una contraseña en Tilk y el backend guarda su hash tras recibir la confirmación de Cloudron.
+
+Genera un enlace nuevo para reemplazar los que se emitieron con el flujo anterior de verificación SMTP. Comparte el enlace con el colaborador por un canal al que ya tenga acceso. El cambio directo no depende del correo de recuperación ni de que se haya usado el buzón antes.
+
 ## Resources
 
 Check out a few resources that may come in handy when working with NestJS:

@@ -20,6 +20,24 @@ export class Users {
   @Column({ name: 'password', type: 'varchar', length: 255 })
   password!: string;
 
+  @Column({ type: 'char', length: 64, nullable: true, select: false })
+  password_reset_hash!: string | null;
+
+  @Column({ type: 'varchar', length: 50, nullable: true, select: false })
+  password_reset_email!: string | null;
+
+  @Column({ type: 'datetime', nullable: true, select: false })
+  password_reset_expires_at!: Date | null;
+
+  @Column({ type: 'tinyint', default: 0, select: false })
+  password_reset_cloudron!: number;
+
+  @Column({ type: 'tinyint', unsigned: true, default: 0, select: false })
+  password_reset_intentos!: number;
+
+  @Column({ type: 'varchar', length: 128, nullable: true, select: false })
+  cloudron_user_id!: string | null;
+
   @Column({ name: 'tipo_usuario_id', type: 'bigint', unsigned: true })
   tipo_usuario_id!: string;
 
