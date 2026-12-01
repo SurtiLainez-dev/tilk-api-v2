@@ -273,6 +273,18 @@ export class CajaController {
     // PROCESAR PAGO DEFINITIVO
     // ==========================================
 
+    @Get('pagos/:ventaSlug/notas-credito')
+    async listarNotasParaAbono(
+        @Req() request: AuthenticatedRequest,
+        @Headers('x-caja-token') token: string,
+        @Param('ventaSlug') ventaSlug: string,
+    ) {
+        if (!request.user?.id || !token?.trim()) throw new UnauthorizedException('Se requiere una sesión de caja.');
+        const sesion = await this.cajaSesionService.validarSesion(token.trim(), String(request.user.id));
+        if (!sesion?.data?.caja_id) throw new UnauthorizedException('Se requiere una sesión de caja.');
+        return this.postearCuentaService.listarNotas(ventaSlug);
+    }
+
     @Post('pagos/procesar')
     async procesarPago(
         @Req() request: AuthenticatedRequest,
@@ -282,6 +294,7 @@ export class CajaController {
             venta_slug: string;
             monto: string | number;
             forma_pago_id: string | number;
+            notas_credito?: unknown;
             observacion?: string;
             historial?: string | null;
             avisar_auditoria?: boolean;
@@ -362,6 +375,7 @@ export class CajaController {
             venta_slug: body.venta_slug.trim(),
             monto: body.monto,
             forma_pago_id: String(body.forma_pago_id),
+            notas_credito: body.notas_credito,
             observacion: body.observacion ?? '',
             historial: body.historial ?? null,
             avisar_auditoria: body.avisar_auditoria === true,

@@ -206,7 +206,7 @@ export class DepositosClientesService {
             if (codigo.length > 30) throw new BadRequestException('El código generado excede la longitud permitida.');
             const monto = centavos / 100;
             await repository.save(repository.create({
-                slug: randomUUID(), codigo, contador, cliente_id: clienteId, deposito_id: id,
+                slug: randomUUID(), codigo, contador, cliente_id: clienteId, deposito_id: id, user_id: usuario,
                 venta_id: ventaId, recibo_id: null, recibo_id_2: null, anticipo_cliente_id: null, cc_id: null,
                 ct_libro_diario_id: null, tipo_nota_credito_id: tipoNotaDeposito, tipo: 1, estado: 1,
                 origen: NotaCreditoOrigen.CONTABILIDAD, modalidad: NotaCreditoModalidad.CUENTA, uso: null,

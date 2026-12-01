@@ -26,6 +26,54 @@ export class CajaAnticiposService {
         private readonly spaces: SpacesService,
     ) {}
 
+    private async consultarPendientes(cajaId: string, slug?: string) {
+        const camposDetalle = slug
+            ? ', nc.concepto, nc.motivo AS motivo_nota, nc.uso, nc.origen, nc.fecha_vencimiento, a.motivo AS motivo_anticipo, a.archivo'
+            : '';
+        return this.dataSource.query(`
+            SELECT nc.slug, nc.codigo, nc.monto AS monto_nota, nc.saldo_disponible,
+                   a.monto AS monto_anticipo, DATE_FORMAT(r.fecha, '%Y-%m-%d') AS fecha,
+                   r.codigo AS recibo, origen.codigo AS caja_origen,
+                   TRIM(CONCAT_WS(' ', c.nombres, c.apellidos)) AS cliente,
+                   CASE WHEN NULLIF(TRIM(a.archivo), '') IS NULL THEN 0 ELSE 1 END AS tiene_adjunto
+                   ${camposDetalle}
+            FROM nota_credito_clientes nc
+            JOIN anticipo_clientes a ON a.id = nc.anticipo_cliente_id
+            JOIN recibos r ON r.id = a.recibo_id
+            JOIN cajas origen ON origen.id = r.caja_id
+            JOIN cajas activa ON activa.id = ? AND activa.sucursal_id = origen.sucursal_id
+            JOIN clientes c ON c.id = a.cliente_id
+            WHERE nc.tipo = 1 AND nc.estado = 1 AND nc.saldo_disponible > 0
+              ${slug ? 'AND nc.slug = ?' : 'AND nc.slug IS NOT NULL'}
+            ORDER BY r.fecha DESC, nc.id DESC
+        `, slug ? [cajaId, slug] : [cajaId]);
+    }
+
+    listarPendientes(cajaId: string) {
+        return this.consultarPendientes(cajaId);
+    }
+
+    private async pendiente(cajaId: string, slug: string) {
+        const [fila] = await this.consultarPendientes(cajaId, slug);
+        if (!fila) throw new NotFoundException('La nota ya no está pendiente en esta sucursal.');
+        return fila;
+    }
+
+    async detallePendiente(cajaId: string, slug: string) {
+        const { archivo, ...detalle } = await this.pendiente(cajaId, slug);
+        return detalle;
+    }
+
+    async adjuntoPendiente(cajaId: string, slug: string) {
+        const { archivo } = await this.pendiente(cajaId, slug);
+        if (!archivo?.trim()) throw new NotFoundException('El anticipo no tiene un comprobante adjunto.');
+        return { url: await this.spaces.generarUrlFirmada(archivo.trim(), 300) };
+    }
+
+    async codigoReciboPendiente(cajaId: string, slug: string): Promise<string> {
+        return (await this.pendiente(cajaId, slug)).recibo;
+    }
+
     // ==========================================
     // VALIDAR ID INTERNO
     // ==========================================

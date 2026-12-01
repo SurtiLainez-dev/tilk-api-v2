@@ -3,6 +3,11 @@ import { EntityManager } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { fechaHonduras } from '../../common/helpers/fecha.helper.js';
 
+const elegibilidadAbono = `(
+    (venta_id IS NULL AND uso = 'GENERAL' AND modalidad = 'SALDO_FAVOR')
+    OR (venta_id = ? AND modalidad IN ('CUENTA', 'SALDO_FAVOR'))
+)`;
+
 export interface AplicacionNotaPreparada {
     notaId: string;
     anticipoId: string | null;
@@ -26,7 +31,21 @@ export class NotasCreditoAplicacionesService {
         return resultado;
     }
 
-    async preparar(manager: EntityManager, clienteSlug: string, slugs: string[], total: string, operacionId: string): Promise<AplicacionNotaPreparada[]> {
+    async listarParaAbono(manager: EntityManager, ventaSlug: string) {
+        const [venta] = await manager.query('SELECT id, cliente_id FROM ventas WHERE slug = ? LIMIT 1', [ventaSlug]);
+        if (!venta) throw new BadRequestException('La venta no existe.');
+        return manager.query(`
+            SELECT slug, codigo, concepto, saldo_disponible,
+                   (venta_id IS NOT NULL) AS para_esta_venta
+            FROM nota_credito_clientes
+            WHERE cliente_id = ? AND slug IS NOT NULL AND tipo = 1 AND estado = 1
+              AND saldo_disponible > 0 AND (fecha_vencimiento IS NULL OR fecha_vencimiento >= ?)
+              AND ${elegibilidadAbono}
+            ORDER BY para_esta_venta DESC, id
+        `, [venta.cliente_id, fechaHonduras().fecha, venta.id]);
+    }
+
+    async preparar(manager: EntityManager, clienteSlug: string, slugs: string[], total: string, operacionId: string, cuenta?: { id: string; clienteId: string }): Promise<AplicacionNotaPreparada[]> {
 
         if (!manager.queryRunner?.isTransactionActive) throw new ConflictException('Se requiere una transacción activa.');
 
@@ -39,10 +58,10 @@ export class NotasCreditoAplicacionesService {
         const clientes = await manager.query(`
             SELECT id
             FROM clientes
-            WHERE slug = ?
+            WHERE ${cuenta ? 'id' : 'slug'} = ?
             LIMIT 1
             FOR UPDATE
-        `, [clienteSlug]);
+        `, [cuenta?.clienteId ?? clienteSlug]);
 
         if (!clientes.length) throw new BadRequestException('Cliente inválido.');
 
@@ -60,20 +79,18 @@ export class NotasCreditoAplicacionesService {
         const { fecha } = fechaHonduras();
 
         const notas = await manager.query(`
-            SELECT id, slug, anticipo_cliente_id, saldo_disponible
+            SELECT id, slug, anticipo_cliente_id, saldo_disponible, venta_id
             FROM nota_credito_clientes
             WHERE cliente_id = ?
               AND slug IN (${slugs.map(() => '?').join(',')})
               AND tipo = 1
               AND estado = 1
-              AND modalidad = 'SALDO_FAVOR'
-              AND uso = 'GENERAL'
-              AND venta_id IS NULL
+              AND ${cuenta ? elegibilidadAbono : "(modalidad = 'SALDO_FAVOR' AND uso = 'GENERAL' AND venta_id IS NULL)"}
               AND saldo_disponible > 0
               AND (fecha_vencimiento IS NULL OR fecha_vencimiento >= ?)
             ORDER BY id
             FOR UPDATE
-        `, [clienteId, ...slugs, fecha]);
+        `, [clienteId, ...slugs, ...(cuenta ? [cuenta.id] : []), fecha]);
 
         if (notas.length !== slugs.length) throw new BadRequestException('Una o más notas no están disponibles para este cliente.');
 
@@ -87,7 +104,9 @@ export class NotasCreditoAplicacionesService {
 
         const aplicaciones: AplicacionNotaPreparada[] = [];
 
-        for (const slug of slugs) {
+        const orden = cuenta ? [...slugs].sort((a, b) =>
+            Number(Boolean(porSlug.get(b)?.venta_id)) - Number(Boolean(porSlug.get(a)?.venta_id))) : slugs;
+        for (const slug of orden) {
 
             const nota = porSlug.get(slug.toLowerCase());
 
@@ -109,12 +128,14 @@ export class NotasCreditoAplicacionesService {
             pendiente -= aplicado;
         }
 
-        if (pendiente > 0) throw new BadRequestException('El saldo disponible de las notas seleccionadas no cubre el total de la factura.');
+        if (pendiente > 0) throw new BadRequestException(cuenta
+            ? 'El saldo de las notas seleccionadas no cubre el abono.'
+            : 'El saldo disponible de las notas seleccionadas no cubre el total de la factura.');
 
         return aplicaciones;
     }
 
-    async aplicar(manager: EntityManager, aplicaciones: AplicacionNotaPreparada[], ventaId: string, cajaId: string, userId: string, operacionId: string): Promise<void> {
+    async aplicar(manager: EntityManager, aplicaciones: AplicacionNotaPreparada[], ventaId: string, cajaId: string, userId: string, operacionId: string, reciboId?: string): Promise<void> {
 
         if (!manager.queryRunner?.isTransactionActive || !aplicaciones.length) throw new ConflictException('No hay aplicaciones válidas en la transacción.');
 
@@ -175,22 +196,25 @@ export class NotasCreditoAplicacionesService {
                     updated_at
                 )
                 VALUES (
-                    ?, ?, ?, NULL, ?, ?,
-                    'VENTA_CONTADO',
+                    ?, ?, ?, ?, ?, ?,
+                    ?,
                     ?, ?, ?, ?,
-                    'PAGO DE VENTA DE CONTADO',
+                    ?,
                     1, ?, ?
                 )
             `, [
                 randomUUID(),
                 nota.notaId,
                 ventaId,
+                reciboId ?? null,
                 cajaId,
                 userId,
+                reciboId ? 'ABONO_CUENTA' : 'VENTA_CONTADO',
                 aplicado,
                 anterior,
                 nuevo,
                 operacionId,
+                reciboId ? 'ABONO A CUENTA CON NOTA DE CRÉDITO' : 'PAGO DE VENTA DE CONTADO',
                 ahora,
                 ahora,
             ]);

@@ -8,12 +8,14 @@ import { PostearCuentaRecibosService, type MovimientoCuerpoRecibo } from './post
 import { PostearCuentaEstadoCuentaService } from './registrar-estado-cuenta.service.js';
 import { PostearCuentaHistorialCajaService } from './postear-cuenta-historial-caja.service.js';
 import { PostearCuentaLimiteCreditoService } from './postear-cuenta-limite-credito.service.js';
+import { NotasCreditoAplicacionesService } from '../../notas-credito-clientes/notas-credito-aplicaciones.service.js';
 
 export interface ProcesarPagoCuentaDto {
     operacion_id: string;
     venta_slug: string;
     monto: string | number;
     forma_pago_id: string;
+    notas_credito?: unknown;
     observacion: string;
     historial: string | null;
     avisar_auditoria: boolean;
@@ -66,7 +68,12 @@ export class PostearCuentaProcesarService {
         private readonly estadosCuenta: PostearCuentaEstadoCuentaService,
         private readonly historialCaja: PostearCuentaHistorialCajaService,
         private readonly limitesCredito: PostearCuentaLimiteCreditoService,
+        private readonly notasCredito: NotasCreditoAplicacionesService,
     ) {}
+
+    listarNotas(ventaSlug: string) {
+        return this.notasCredito.listarParaAbono(this.dataSource.manager, ventaSlug);
+    }
 
     private centavos(valor: unknown, campo = 'monto'): number {
         const texto = String(valor ?? '').trim();
@@ -334,6 +341,15 @@ export class PostearCuentaProcesarService {
         const cajaId = this.validarId(datos.caja_id, 'caja_id');
         const userId = this.validarId(datos.user_id, 'user_id');
         const formaPagoId = this.validarId(datos.forma_pago_id, 'forma_pago_id');
+        const seleccion = datos.notas_credito ?? [];
+        if (!Array.isArray(seleccion) || seleccion.length > 100 ||
+            seleccion.some(slug => typeof slug !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(slug))) {
+            throw new BadRequestException('La selección de notas de crédito no es válida.');
+        }
+        const notas: string[] = seleccion.map(slug => slug.toLowerCase());
+        if ((formaPagoId === '12') !== (notas.length > 0)) {
+            throw new BadRequestException('Selecciona las notas de crédito para el abono.');
+        }
 
         if (typeof datos.venta_slug !== 'string' || !datos.venta_slug.trim()) {
             throw new BadRequestException('La venta no es válida.');
@@ -410,6 +426,7 @@ export class PostearCuentaProcesarService {
                 SELECT
                     id,
                     slug,
+                    cliente_id,
                     sucursal_id,
                     saldo_actual
                 FROM ventas
@@ -446,6 +463,11 @@ export class PostearCuentaProcesarService {
             if (!formas.length) {
                 throw new NotFoundException('No se encontró la forma de pago.');
             }
+
+            const aplicaciones = formaPagoId === '12'
+                ? await this.notasCredito.preparar(manager, '', notas, this.dinero(monto), datos.operacion_id.toLowerCase(),
+                    { id: String(operacion.venta_id), clienteId: String(venta.cliente_id) })
+                : [];
 
             // 6. Bloquear obligaciones.
 
@@ -577,6 +599,11 @@ export class PostearCuentaProcesarService {
                 saldo_nuevo: this.dinero(saldoNuevo),
                 movimientos,
             });
+
+            if (aplicaciones.length) {
+                await this.notasCredito.aplicar(manager, aplicaciones, String(operacion.venta_id),
+                    cajaId, userId, datos.operacion_id.toLowerCase(), String(recibo.recibo_id));
+            }
 
             // 12. Registrar estado de cuenta.
 

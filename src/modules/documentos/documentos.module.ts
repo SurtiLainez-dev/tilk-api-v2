@@ -34,6 +34,7 @@ import { PermisosModule } from '../../common/permisos/permisos.module.js';
 
     exports: [
         DocumentosService,
+        CajaAnticiposPdfService,
         ReciboPdfService,
         DocumentosMultipartService,
         CajaCierresPdfService,
