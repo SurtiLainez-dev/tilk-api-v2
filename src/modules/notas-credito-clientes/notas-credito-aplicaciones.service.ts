@@ -45,7 +45,7 @@ export class NotasCreditoAplicacionesService {
         `, [venta.cliente_id, fechaHonduras().fecha, venta.id]);
     }
 
-    async preparar(manager: EntityManager, clienteSlug: string, slugs: string[], total: string, operacionId: string, cuenta?: { id: string; clienteId: string; importes?: ReadonlyMap<string, number> }): Promise<AplicacionNotaPreparada[]> {
+    async preparar(manager: EntityManager, clienteSlug: string, slugs: string[], total: string, operacionId: string, cuenta?: { id: string; clienteId: string; importes?: ReadonlyMap<string, number>; liquidar?: boolean }): Promise<AplicacionNotaPreparada[]> {
 
         if (!manager.queryRunner?.isTransactionActive) throw new ConflictException('Se requiere una transacción activa.');
 
@@ -114,6 +114,9 @@ export class NotasCreditoAplicacionesService {
 
             const anterior = this.centavos(nota.saldo_disponible);
             const solicitado = cuenta?.importes?.get(slug.toLowerCase());
+            if (cuenta?.liquidar && solicitado !== anterior) {
+                throw new ConflictException('El saldo de la nota cambió. Vuelve a consultar la distribución.');
+            }
             if (solicitado !== undefined && solicitado > anterior) {
                 throw new ConflictException('El saldo de una nota cambió y ya no cubre el importe seleccionado.');
             }

@@ -137,7 +137,7 @@ export class DepositosClientesService {
         if (!fila) throw new NotFoundException('Depósito no encontrado.');
         const { file, ...deposito } = fila;
         const notas = await this.db.query(`
-            SELECT CAST(n.id AS CHAR) AS id, n.codigo, n.monto, n.estado, v.cod AS venta
+            SELECT CAST(n.id AS CHAR) AS id, n.slug, n.codigo, n.monto, n.estado, n.saldo_disponible, v.cod AS venta
             FROM nota_credito_clientes n LEFT JOIN ventas v ON v.id = n.venta_id
             WHERE n.deposito_id = ? ORDER BY n.id
         `, [id]);
@@ -151,6 +151,24 @@ export class DepositosClientesService {
         const [fila] = await this.db.query('SELECT file FROM depositos_clientes WHERE id = ?', [this.id(id)]);
         if (!fila?.file) throw new NotFoundException('Comprobante no encontrado.');
         return { url: await this.spaces.generarUrlFirmada(fila.file, 300) };
+    }
+
+    async detalleVenta(id: string, ventaId: string) {
+        const [venta] = await this.db.query(`
+            SELECT v.cod, v.saldo_actual, TRIM(CONCAT_WS(' ', c.nombres, c.apellidos)) AS cliente
+            FROM depositos_clientes d
+            LEFT JOIN ventas anterior ON anterior.id = d.venta_id
+            JOIN ventas v ON v.cliente_id = COALESCE(d.cliente_id, anterior.cliente_id)
+            JOIN clientes c ON c.id = v.cliente_id
+            WHERE d.id = ? AND v.id = ?
+        `, [this.id(id), this.id(ventaId)]);
+        if (!venta) throw new NotFoundException('La cuenta no corresponde al cliente del depósito.');
+        const articulos = await this.db.query(`
+            SELECT CAST(f.id AS CHAR) AS id, a.nombre_articulo AS nombre, f.cantidad, f.precio, f.total
+            FROM facturas_contados f JOIN articulos a ON a.id = f.articulo_id
+            WHERE f.venta_id = ? ORDER BY f.id
+        `, [ventaId]);
+        return { ...venta, articulos };
     }
 
     async validar(id: string, banco: unknown, usuario: string) {
@@ -190,7 +208,7 @@ export class DepositosClientesService {
             const previa = await repository.findOneBy({ operacion_uuid: operacionUuid });
             if (previa) {
                 if (previa.operacion_hash !== hash) throw new ConflictException('La operación ya se usó con otros datos.');
-                return { codigo: previa.codigo };
+                return { codigo: previa.codigo, slug: previa.slug };
             }
             if (Number(deposito.estado) !== 1 || !deposito.banco_id) throw new ConflictException('Primero valida el depósito.');
             const saldo = Math.round(Number(deposito.monto_actual) * 100);
@@ -205,8 +223,9 @@ export class DepositosClientesService {
             const codigo = `NC-${clienteId}-${String(contador).padStart(6, '0')}`;
             if (codigo.length > 30) throw new BadRequestException('El código generado excede la longitud permitida.');
             const monto = centavos / 100;
+            const slug = randomUUID();
             await repository.save(repository.create({
-                slug: randomUUID(), codigo, contador, cliente_id: clienteId, deposito_id: id, user_id: usuario,
+                slug, codigo, contador, cliente_id: clienteId, deposito_id: id, user_id: usuario,
                 venta_id: ventaId, recibo_id: null, recibo_id_2: null, anticipo_cliente_id: null, cc_id: null,
                 ct_libro_diario_id: null, tipo_nota_credito_id: tipoNotaDeposito, tipo: 1, estado: 1,
                 origen: NotaCreditoOrigen.CONTABILIDAD, modalidad: NotaCreditoModalidad.CUENTA, uso: null,
@@ -216,7 +235,7 @@ export class DepositosClientesService {
             }));
             await manager.query('UPDATE depositos_clientes SET monto_actual = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
                 [((saldo - centavos) / 100).toFixed(2), id]);
-            return { codigo };
+            return { codigo, slug };
         });
     }
 }

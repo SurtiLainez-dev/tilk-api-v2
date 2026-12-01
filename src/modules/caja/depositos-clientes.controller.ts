@@ -56,6 +56,12 @@ export class DepositosClientesController {
         return this.servicio.comprobante(id);
     }
 
+    @Get('contabilidad/depositos-clientes/:id/ventas/:ventaId')
+    async venta(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Param('ventaId') ventaId: string) {
+        await this.permisos.verificarAccesoModulo(req.user.id, 'contabilidad');
+        return this.servicio.detalleVenta(id, ventaId);
+    }
+
     @Post('contabilidad/depositos-clientes/:id/validar')
     async validar(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Body('banco_id') banco: unknown) {
         await this.permisos.verificarAccesoModulo(req.user.id, 'contabilidad');

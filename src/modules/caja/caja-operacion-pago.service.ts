@@ -22,6 +22,7 @@ export interface CrearOperacionPagoDto {
     caja_id: string;
     user_id: string;
     monto: string | number;
+    contexto_contabilidad?: string;
 }
 
 export interface ValidarOperacionPagoDto {
@@ -124,12 +125,14 @@ export class CajaOperacionPagoService {
         cajaId: string,
         userId: string,
         monto: string,
+        contextoContabilidad?: string,
     ): string {
         const contenido = JSON.stringify({
             venta_id: ventaId,
             caja_id: cajaId,
             user_id: userId,
             monto,
+            ...(contextoContabilidad ? { contexto_contabilidad: contextoContabilidad } : {}),
         });
 
         return createHash('sha256')
@@ -179,6 +182,7 @@ export class CajaOperacionPagoService {
             String(datos.caja_id),
             String(datos.user_id),
             monto,
+            datos.contexto_contabilidad,
         );
 
         const operacion = this.operacionesRepository.create({
@@ -283,6 +287,7 @@ export class CajaOperacionPagoService {
             String(datos.caja_id),
             String(datos.user_id),
             monto,
+
         );
 
         if (operacion.request_hash !== requestHash) {

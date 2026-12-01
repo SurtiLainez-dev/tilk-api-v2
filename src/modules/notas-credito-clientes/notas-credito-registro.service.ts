@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, ConflictException, NotFoundException, UnprocessableEntityException, Logger } from '@nestjs/common';
+import { Injectable, BadRequestException, ConflictException, NotFoundException, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { randomUUID, createHash } from 'node:crypto';
 import { PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
@@ -92,15 +92,12 @@ export class NotasCreditoRegistroService {
         }
 
         // 3. Validar modalidad
-        if (dto.modalidad === NotaCreditoModalidad.CUENTA) {
-            throw new UnprocessableEntityException('La aplicación directa a cuentas todavía no está habilitada.');
+        const esCuenta = dto.modalidad === NotaCreditoModalidad.CUENTA;
+        const ventaSlug = dto.venta_slug?.trim();
+        if (esCuenta !== Boolean(ventaSlug)) {
+            throw new BadRequestException(esCuenta ? 'Selecciona la cuenta de la nota.' : 'El saldo a favor no admite una venta asociada.');
         }
-
-        if (dto.venta_slug) {
-            throw new BadRequestException('Una nota de saldo a favor no debe tener una venta asociada.');
-        }
-
-        const uso = dto.uso ?? NotaCreditoUso.GENERAL;
+        const uso = esCuenta ? null : dto.uso ?? NotaCreditoUso.GENERAL;
 
         // 4. Validar archivo opcional
         const formatoArchivo = archivo !== undefined ? this.detectarFormatoArchivo(archivo) : null;
@@ -119,6 +116,7 @@ export class NotasCreditoRegistroService {
             dto.referencia?.trim() || null,
             dto.fecha_vencimiento || null,
             archivoHash,
+            ...(esCuenta ? [ventaSlug] : []),
         ])).digest('hex');
 
         const repository = this.dataSource.getRepository(NotaCreditoClientes);
@@ -181,6 +179,18 @@ export class NotasCreditoRegistroService {
                     return { nota: existente, nueva: false };
                 }
 
+                let ventaId: string | null = null;
+                if (esCuenta) {
+                    const [venta] = await manager.query(
+                        'SELECT CAST(id AS CHAR) AS id, saldo_actual FROM ventas WHERE slug = ? AND cliente_id = ?',
+                        [ventaSlug, cliente.id],
+                    );
+                    if (!venta || Number(venta.saldo_actual) < monto) {
+                        throw new BadRequestException('La cuenta debe pertenecer al cliente y tener saldo suficiente.');
+                    }
+                    ventaId = venta.id;
+                }
+
                 // 11. Buscar tipo de nota de crédito
                 const tipo = await manager.getRepository(TipoNotaCreditosEntity).findOne({
                     where: { id: dto.tipo_nota_credito_codigo },
@@ -221,9 +231,9 @@ export class NotasCreditoRegistroService {
                     codigo,
                     contador,
                     cliente_id: String(cliente.id),
-                    venta_id: null,
+                    venta_id: ventaId,
                     anticipo_cliente_id: null,
-                    modalidad: NotaCreditoModalidad.SALDO_FAVOR,
+                    modalidad: dto.modalidad,
                     origen: NotaCreditoOrigen.CONTABILIDAD,
                     uso,
                     monto,

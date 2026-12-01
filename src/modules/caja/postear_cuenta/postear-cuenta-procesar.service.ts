@@ -16,6 +16,7 @@ export interface ProcesarPagoCuentaDto {
     monto: string | number;
     forma_pago_id: string;
     notas_credito?: unknown;
+    contexto_contabilidad?: { clave: string; firma: string };
     observacion: string;
     historial: string | null;
     avisar_auditoria: boolean;
@@ -407,6 +408,20 @@ export class PostearCuentaProcesarService {
                 throw new ConflictException('El monto no coincide con la operación original.');
             }
 
+            // 3. Verificar integridad original.
+
+            const hash = createHash('sha256').update(JSON.stringify({
+                venta_id: String(operacion.venta_id),
+                caja_id: cajaId,
+                user_id: userId,
+                monto: this.dinero(monto),
+                ...(datos.contexto_contabilidad ? { contexto_contabilidad: datos.contexto_contabilidad.clave } : {}),
+            })).digest('hex');
+
+            if (operacion.request_hash !== hash) {
+                throw new ConflictException('Los datos no coinciden con la operación original.');
+            }
+
             // 2. Evitar duplicación.
 
             if (operacion.estado === 'COMPLETADO') {
@@ -421,19 +436,6 @@ export class PostearCuentaProcesarService {
 
             if (operacion.estado !== 'PENDIENTE') {
                 throw new ConflictException(`La operación está en estado ${operacion.estado}.`);
-            }
-
-            // 3. Verificar integridad original.
-
-            const hash = createHash('sha256').update(JSON.stringify({
-                venta_id: String(operacion.venta_id),
-                caja_id: cajaId,
-                user_id: userId,
-                monto: this.dinero(monto),
-            })).digest('hex');
-
-            if (operacion.request_hash !== hash) {
-                throw new ConflictException('Los datos no coinciden con la operación original.');
             }
 
             // 4. Bloquear venta.
@@ -482,7 +484,7 @@ export class PostearCuentaProcesarService {
 
             const aplicaciones = formaPagoId === '12'
                 ? await this.notasCredito.preparar(manager, '', notas, this.dinero(monto), datos.operacion_id.toLowerCase(),
-                    { id: String(operacion.venta_id), clienteId: String(venta.cliente_id), importes: importes.size ? importes : undefined })
+                    { id: String(operacion.venta_id), clienteId: String(venta.cliente_id), importes: importes.size ? importes : undefined, liquidar: Boolean(datos.contexto_contabilidad) })
                 : [];
 
             // 6. Bloquear obligaciones.
@@ -573,6 +575,20 @@ export class PostearCuentaProcesarService {
                 throw new ConflictException('La distribución ya no es válida. Actualiza la cuenta y vuelve a distribuir el pago.');
             }
 
+            if (datos.contexto_contabilidad) {
+                const porId = new Map(cuotas.map(cuota => [String(cuota.id), cuota]));
+                const detalle = abonos.map(abono => {
+                    const cuota = porId.get(abono.pago_id)!;
+                    const antes = this.centavos(abono.tipo === 'MORA' ? cuota.mora : cuota.saldo_cap);
+                    const importe = this.centavos(abono.monto);
+                    return [abono.pago_id, abono.tipo, this.dinero(importe), this.dinero(antes), this.dinero(antes - importe)];
+                });
+                const firma = createHash('sha256').update(JSON.stringify(detalle)).digest('hex');
+                if (firma !== datos.contexto_contabilidad.firma) {
+                    throw new ConflictException('La distribución cambió. Vuelve a consultarla antes de aplicar.');
+                }
+            }
+
             // 8. Actualizar pagos_contratos.
 
             await this.contratos.aplicarAbonos(
@@ -627,6 +643,7 @@ export class PostearCuentaProcesarService {
                 venta_id: String(operacion.venta_id),
                 recibo_codigo: recibo.codigo,
                 monto: this.dinero(monto),
+
                 saldo_actual: this.dinero(saldoNuevo),
             });
 

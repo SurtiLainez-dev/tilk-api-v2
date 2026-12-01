@@ -21,6 +21,7 @@ import {
 export type ConceptoDistribucion = 'MORA' | 'CAPITAL';
 
 export interface DistribucionItem {
+    pago_id: string;
     tipo: ConceptoDistribucion;
 
     detalle: string;
@@ -342,6 +343,7 @@ export class CajaDistribucionService {
             if (abonoMora > 0) {
                 distribucion.push({
                     tipo: 'MORA',
+                    pago_id: String(registro.id),
 
                     detalle: `Mora ${registro.detalle}`,
                     obligacion: registro.detalle,
@@ -408,6 +410,7 @@ export class CajaDistribucionService {
             if (abonoSaldoCap > 0) {
                 distribucion.push({
                     tipo: 'CAPITAL',
+                    pago_id: String(registro.id),
 
                     detalle: registro.detalle,
                     obligacion: registro.detalle,
