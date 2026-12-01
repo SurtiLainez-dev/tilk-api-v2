@@ -76,6 +76,8 @@ import { CajaCierresService } from './caja-cierres.service.js';
 import { CajaCierresConsultaService } from './caja-cierres-consulta.service.js';
 import { CajaCierresDocumentoService } from './caja-cierres-documento.service.js';
 import { CajaHistorialCierresController } from './caja-historial-cierres.controller.js';
+import { DepositosClientesController } from './depositos-clientes.controller.js';
+import { DepositosClientesService } from './depositos-clientes.service.js';
 import { CajaHistorialCierresService } from './caja-historial-cierres.service.js';
 import { AuditoriaCierresController } from './auditoria-cierres.controller.js';
 import { AuditoriaCierresService } from './auditoria-cierres.service.js';
@@ -116,6 +118,7 @@ import { CajaEgresosOtroDiaService } from './egreso/caja-egresos-otro-dia.servic
         CajaVentaContadoController,
         CajaAnticiposController,
         CajaHistorialCierresController,
+        DepositosClientesController,
         AuditoriaCierresController,
     ],
 
@@ -183,6 +186,7 @@ import { CajaEgresosOtroDiaService } from './egreso/caja-egresos-otro-dia.servic
         CajaCierresService,
         CajaCierresConsultaService,
         CajaHistorialCierresService,
+        DepositosClientesService,
         AuditoriaCierresService,
         CajaEgresosOtroDiaService
     ],

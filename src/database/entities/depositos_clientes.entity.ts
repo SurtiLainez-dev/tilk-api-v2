@@ -8,8 +8,20 @@ export class DepositosClientes {
   @Column({ name: "caja_id", type: "bigint", unsigned: true })
   caja_id!: string;
 
-  @Column({ name: "venta_id", type: "bigint", unsigned: true })
-  venta_id!: string;
+  @Column({ name: "venta_id", type: "bigint", unsigned: true, nullable: true })
+  venta_id!: string | null;
+
+  @Column({ type: "bigint", unsigned: true, nullable: true })
+  cliente_id!: string | null;
+
+  @Column({ type: "bigint", unsigned: true, nullable: true })
+  banco_id!: string | null;
+
+  @Column({ type: "char", length: 36, nullable: true })
+  operacion_uuid!: string | null;
+
+  @Column({ type: "char", length: 64, nullable: true })
+  operacion_hash!: string | null;
 
   @Column({ name: "user_id", type: "bigint", unsigned: true })
   user_id!: string;

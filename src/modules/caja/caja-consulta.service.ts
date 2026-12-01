@@ -177,6 +177,10 @@ export class CajaConsultaService {
 
         const documento = documentos[tipoDocumento];
 
+        if (tipoDocumento === 8) {
+            return { codigo: 'DEPOSITO_CLIENTE', nombre: 'Depósito a cliente', efecto: 'NEUTRO' };
+        }
+
         if (esDevolucionCajaChica(tipoDocumento, tipo, formaPago)) {
             return { codigo: 'DEVOLUCION_CAJA_CHICA', nombre: 'Devolución de Caja Chica', efecto: 'INGRESO' };
         }

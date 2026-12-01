@@ -10,6 +10,7 @@ import { CajaAnticiposPdfService } from './caja/caja-anticipos-pdf.service.js';
 import { CajaCierresPdfService } from './caja/caja-cierres-pdf.service.js';
 import { CajaSesionService } from '../caja/caja-sesion.service.js';
 import { PermisosService } from '../../common/permisos/permisos.service.js';
+import { PREFIJO_DEPOSITOS } from '../caja/depositos-clientes.service.js';
 
 interface SolicitarUrlFirmadaDto {
     path?: string;
@@ -140,7 +141,11 @@ export class DocumentosController {
             throw new UnauthorizedException('No se pudo identificar al usuario autenticado.');
         }
 
-        const url = await this.spacesService.generarUrlFirmada(datos?.path ?? '', 300);
+        const path = datos?.path ?? '';
+        if (typeof path === 'string' && path.trim().startsWith(PREFIJO_DEPOSITOS)) {
+            throw new ForbiddenException('Consulta el comprobante desde Depósitos de Clientes.');
+        }
+        const url = await this.spacesService.generarUrlFirmada(path, 300);
 
         return {
             success: true,

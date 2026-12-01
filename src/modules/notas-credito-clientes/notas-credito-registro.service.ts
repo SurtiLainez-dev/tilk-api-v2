@@ -191,6 +191,9 @@ export class NotasCreditoRegistroService {
                 }
 
                 const nombreTipo = tipo.nombre.trim().toUpperCase();
+                if (String(tipo.id) === '12') {
+                    throw new BadRequestException('Emite esta nota desde un depósito validado.');
+                }
 
                 if (nombreTipo === 'DEBITO' || nombreTipo === 'DÉBITO') {
                     throw new BadRequestException('El tipo seleccionado corresponde a una nota de débito.');

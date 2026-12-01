@@ -95,6 +95,9 @@ export class NotaCreditoClientes {
   })
   anticipo_cliente_id!: string | null;
 
+  @Column({ type: 'bigint', unsigned: true, nullable: true })
+  deposito_id!: string | null;
+
   @Column({
     name: 'cc_id',
     type: 'bigint',
@@ -139,7 +142,7 @@ export class NotaCreditoClientes {
   @Column({
     name: 'referencia',
     type: 'varchar',
-    length: 20,
+    length: 100,
     nullable: true,
     default: null,
   })

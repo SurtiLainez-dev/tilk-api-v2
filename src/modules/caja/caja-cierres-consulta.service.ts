@@ -41,7 +41,7 @@ export class CajaCierresConsultaService {
             LEFT JOIN forma_pagos fp ON fp.id = hc.forma_pago_id
             WHERE hc.cajas_id = ?
               AND hc.fecha = ?
-              AND hc.tipo_documento <> 7
+              AND hc.tipo_documento NOT IN (7, 8)
             ORDER BY hc.id ASC
         `, [cajaId, fecha]);
 
