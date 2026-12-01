@@ -255,6 +255,20 @@ export class CajaHistorialCierresService {
                 .map((registro: any) => this.normalizarEgreso(registro))
                 .filter((egreso: ReturnType<typeof this.normalizarEgreso>) => egreso.fecha_cierre === fecha);
 
+            const ingresos = await manager.query(`
+                SELECT CAST(hc.id AS CHAR) AS id, hc.tipo_documento, hc.referencia, hc.total,
+                       fp.nombre AS forma_pago, r.codigo AS recibo, f.contador AS factura,
+                       CASE WHEN NULLIF(TRIM(a.archivo), '') IS NULL THEN 0 ELSE 1 END AS tiene_adjunto
+                FROM historial_cajas hc
+                LEFT JOIN forma_pagos fp ON fp.id = hc.forma_pago_id
+                LEFT JOIN recibos r ON r.id = hc.recibo_id
+                LEFT JOIN factura_ventas f ON f.id = hc.factura_id
+                LEFT JOIN anticipo_clientes a ON a.recibo_id = r.id AND hc.tipo_documento = 5
+                WHERE hc.cajas_id = ? AND hc.fecha = ? AND hc.tipo = 0
+                  AND hc.tipo_documento NOT IN (7, 8)
+                ORDER BY hc.id
+            `, [caja, fecha]);
+
             return {
                 success: true,
                 data: {
@@ -283,9 +297,27 @@ export class CajaHistorialCierresService {
 
                     cantidad_egresos: egresos.length,
                     egresos,
+                    ingresos,
                 },
             };
         });
+    }
+
+    async obtenerAdjuntoIngreso(cajaId: string, fechaSolicitada: string, id: string): Promise<string> {
+        const caja = this.validarCaja(cajaId);
+        const fecha = this.validarFecha(fechaSolicitada);
+        if (!/^[1-9]\d{0,19}$/.test(id)) throw new BadRequestException('Movimiento inválido.');
+        const [fila] = await this.dataSource.query(`
+            SELECT a.archivo
+            FROM historial_cajas hc
+            JOIN anticipo_clientes a ON a.recibo_id = hc.recibo_id
+            WHERE hc.id = ? AND hc.cajas_id = ? AND hc.fecha = ?
+              AND hc.tipo = 0 AND hc.tipo_documento = 5
+              AND EXISTS (SELECT 1 FROM cierre_cajas cc WHERE cc.cajas_id = hc.cajas_id AND cc.fecha = hc.fecha)
+            LIMIT 1
+        `, [id, caja, fecha]);
+        if (!this.tieneDocumento(fila?.archivo)) throw new NotFoundException('El ingreso no tiene un comprobante adjunto.');
+        return fila.archivo.trim();
     }
 
     // ==========================================

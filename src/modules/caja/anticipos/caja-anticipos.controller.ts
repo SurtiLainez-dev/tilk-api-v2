@@ -7,12 +7,14 @@ import type { AuthenticatedRequest } from '../../../auth/guards/passport-auth.gu
 
 import { CajaAnticiposService } from './caja-anticipos.service.js';
 import { CrearAnticipoDto } from './dto/crear-anticipo.dto.js';
+import { DocumentosMultipartService } from '../../documentos/documentos-multipart.service.js';
 
 @Controller('caja/anticipos')
 export class CajaAnticiposController {
 
     constructor(
         private readonly anticiposService: CajaAnticiposService,
+        private readonly documentos: DocumentosMultipartService,
     ) {}
 
     // ==========================================
@@ -95,18 +97,7 @@ export class CajaAnticiposController {
             throw error;
         }
 
-        // 6. Validar documento adjunto opcional.
-        // Pendiente conectar el almacenamiento en Spaces.
-        // Evitar registrar el anticipo perdiendo su comprobante.
-
-        if (archivo) {
-            throw new BadRequestException(
-                'El almacenamiento de documentos para anticipos todavía no está habilitado.',
-            );
-        }
-
-        // 7. Procesar operación.
-
-        return this.anticiposService.registrar(dto, token.trim(), userId);
+        const pdf = archivo ? this.documentos.procesarArchivo(archivo, { campoArchivo: 'archivo' }) : undefined;
+        return this.anticiposService.registrar(dto, token.trim(), userId, pdf);
     }
 }

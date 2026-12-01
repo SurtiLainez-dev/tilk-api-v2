@@ -3,6 +3,7 @@ import type { AuthenticatedRequest } from '../../auth/guards/passport-auth.guard
 
 import { CajaSesionService } from './caja-sesion.service.js';
 import { CajaHistorialCierresService } from './caja-historial-cierres.service.js';
+import { SpacesService } from '../spaces/spaces.service.js';
 
 @Controller('caja/historial-cierres')
 export class CajaHistorialCierresController {
@@ -10,6 +11,7 @@ export class CajaHistorialCierresController {
     constructor(
         private readonly cajaSesionService: CajaSesionService,
         private readonly historialService: CajaHistorialCierresService,
+        private readonly spaces: SpacesService,
     ) {}
 
     // ==========================================
@@ -87,5 +89,17 @@ export class CajaHistorialCierresController {
                 path: archivo,
             },
         };
+    }
+
+    @Get(':fecha/ingresos/:id/adjunto')
+    async obtenerAdjuntoIngreso(
+        @Param('fecha') fecha: string,
+        @Param('id') id: string,
+        @Headers('x-caja-token') token: string,
+        @Req() request: AuthenticatedRequest,
+    ) {
+        const { cajaId } = await this.obtenerContexto(token, request);
+        const archivo = await this.historialService.obtenerAdjuntoIngreso(cajaId, fecha, id);
+        return { url: await this.spaces.generarUrlFirmada(archivo, 300) };
     }
 }

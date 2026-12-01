@@ -1,6 +1,8 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { DataSource, EntityManager } from 'typeorm';
 import { randomUUID, createHash } from 'node:crypto';
+import { DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { SpacesService } from '../../spaces/spaces.service.js';
 
 import { CajaSesionService } from '../caja-sesion.service.js';
 import { CajaAnticiposRecibosService } from './caja-anticipos-recibos.service.js';
@@ -8,6 +10,8 @@ import { PostearCuentaHistorialCajaService } from '../postear_cuenta/postear-cue
 import { NotasCreditoContadoresService } from '../../notas-credito-clientes/notas-credito-contadores.service.js';
 import { CrearAnticipoDto } from './dto/crear-anticipo.dto.js';
 import { fechaHonduras } from '../../../common/helpers/fecha.helper.js';
+
+export const PREFIJO_ANTICIPOS = 'anticipos-clientes/';
 
 @Injectable()
 export class CajaAnticiposService {
@@ -19,6 +23,7 @@ export class CajaAnticiposService {
         private readonly recibosService: CajaAnticiposRecibosService,
         private readonly historialCajaService: PostearCuentaHistorialCajaService,
         private readonly contadoresService: NotasCreditoContadoresService,
+        private readonly spaces: SpacesService,
     ) {}
 
     // ==========================================
@@ -73,6 +78,7 @@ export class CajaAnticiposService {
                 nc.operacion_uuid,
                 nc.user_id,
                 a.slug AS anticipo_slug,
+                a.archivo AS anticipo_archivo,
                 r.codigo AS recibo_codigo,
                 r.fecha AS recibo_fecha,
                 r.hora AS recibo_hora,
@@ -166,7 +172,7 @@ export class CajaAnticiposService {
     // REGISTRAR ANTICIPO
     // ==========================================
 
-    async registrar(dto: CrearAnticipoDto, token: string, usuarioId: string) {
+    async registrar(dto: CrearAnticipoDto, token: string, usuarioId: string, archivo?: Buffer) {
         const userId = this.validarId(usuarioId, 'user_id');
 
         // 1. VALIDAR SESIÓN DE CAJA
@@ -219,6 +225,7 @@ export class CajaAnticiposService {
             forma_pago_id: formaPagoId,
             uso,
             observacion,
+            ...(archivo ? { archivo_hash: createHash('sha256').update(archivo).digest('hex') } : {}),
         })).digest('hex');
 
         // 4. VERIFICAR OPERACIÓN EXISTENTE
@@ -231,6 +238,7 @@ export class CajaAnticiposService {
 
         this.logger.log(`[ANTICIPO] Iniciando operación=${uuid}, caja=${cajaId}, monto=${monto}`);
 
+        let archivoKey: string | null = null;
         try {
 
             // 5. INICIAR TRANSACCIÓN
@@ -338,6 +346,13 @@ export class CajaAnticiposService {
                 // 12. CREAR ANTICIPO
 
                 const anticipoSlug = randomUUID();
+                if (archivo) {
+                    archivoKey = PREFIJO_ANTICIPOS + anticipoSlug + '.pdf';
+                    await this.spaces.getCliente().send(new PutObjectCommand({
+                        Bucket: this.spaces.getBucket(), Key: archivoKey, Body: archivo,
+                        ContentType: 'application/pdf', ACL: 'private',
+                    }));
+                }
 
                 const anticipo = await manager.query(`
                     INSERT INTO anticipo_clientes (
@@ -356,7 +371,7 @@ export class CajaAnticiposService {
                         updated_at
                     )
                     VALUES (
-                        ?, ?, NULL, ?, ?, 1, NULL, ?,
+                        ?, ?, NULL, ?, ?, 1, ?, ?,
                         'NOTA_CREDITO', ?, NULL, ?, ?
                     )
                 `, [
@@ -364,6 +379,7 @@ export class CajaAnticiposService {
                     clienteId,
                     observacion,
                     monto,
+                    archivoKey,
                     recibo.recibo_id,
                     uso,
                     ahora,
@@ -492,6 +508,18 @@ export class CajaAnticiposService {
             });
 
         } catch (error) {
+            if (archivoKey) {
+                try {
+                    const registrado = await this.obtenerOperacion(this.dataSource.manager, uuid);
+                    if (registrado?.anticipo_archivo !== archivoKey) {
+                        await this.spaces.getCliente().send(new DeleteObjectCommand({
+                            Bucket: this.spaces.getBucket(), Key: archivoKey,
+                        }));
+                    }
+                } catch (limpiezaError) {
+                    this.logger.error('No se pudo comprobar o limpiar el archivo del anticipo.', limpiezaError);
+                }
+            }
 
             // 17. CONTROL DE OPERACIONES CONCURRENTES
 
