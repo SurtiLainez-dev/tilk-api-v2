@@ -193,14 +193,16 @@ export class CajaVentaContadoValidacionService {
         }
 
         if (datos.series !== undefined && !Array.isArray(datos.series)) throw new BadRequestException('Las series deben enviarse como una lista.');
-        const lineasSeries = new Set<string>();
+        const seriesRegistradas = new Set<string>();
         const series = (datos.series ?? []).map(item => {
             if (!item || typeof item !== 'object' || Array.isArray(item)) throw new BadRequestException('Serie inválida.');
             const id = this.validarId(item.cuerpo_carrito_id, 'La línea del carrito');
-            if (lineasSeries.has(id)) throw new BadRequestException('La línea tiene más de una serie.');
             if (typeof item.serie_fabricante !== 'string' || !item.serie_fabricante.trim() || item.serie_fabricante.trim().length > 100) throw new BadRequestException('La serie debe contener entre 1 y 100 caracteres.');
-            lineasSeries.add(id);
-            return { cuerpo_carrito_id: id, serie_fabricante: item.serie_fabricante.trim() };
+            const serie = item.serie_fabricante.trim();
+            const clave = `${id}:${serie.toUpperCase()}`;
+            if (seriesRegistradas.has(clave)) throw new BadRequestException('La línea contiene una serie repetida.');
+            seriesRegistradas.add(clave);
+            return { cuerpo_carrito_id: id, serie_fabricante: serie };
         });
 
         const montoRecibido = datos.monto_recibido === undefined || datos.monto_recibido === null

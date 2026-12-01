@@ -362,12 +362,19 @@ export class CajaVentaContadoProcesarService {
         series: SolicitudVentaContadoValidada['series'],
     ): Promise<ArticuloVentaContadoDto[]> {
         const resultado: ArticuloVentaContadoDto[] = [];
-        const seriesPorLinea = new Map(series.map(item => [item.cuerpo_carrito_id, item.serie_fabricante]));
+        const seriesPorLinea = new Map<string, string[]>();
         for (const item of series) {
-            const linea = lineas.find(l => String(l.linea_id) === item.cuerpo_carrito_id);
+            const seriesLinea = seriesPorLinea.get(item.cuerpo_carrito_id) ?? [];
+            seriesLinea.push(item.serie_fabricante);
+            seriesPorLinea.set(item.cuerpo_carrito_id, seriesLinea);
+        }
+        for (const [lineaId, seriesLinea] of seriesPorLinea) {
+            const linea = lineas.find(l => String(l.linea_id) === lineaId);
             if (!linea) throw new BadRequestException('La línea de la serie no pertenece al carrito activo.');
             if (linea.remision_articulo_id) continue;
-            if (Number(linea.cantidad) !== 1) throw new BadRequestException(`La línea de ${linea.nombre_articulo} debe tener cantidad 1 para registrar una serie.`);
+            if (seriesLinea.length !== Number(linea.cantidad)) {
+                throw new BadRequestException(`Registra una serie por cada unidad de ${linea.nombre_articulo}.`);
+            }
             if (Number(linea.is_motocicleta) === 1) throw new BadRequestException('Debes vincular una motocicleta existente.');
         }
 
@@ -503,43 +510,50 @@ export class CajaVentaContadoProcesarService {
                 throw new ConflictException(`Existencias insuficientes para ${linea.nombre_articulo}.`);
             }
 
-            if (cantidadNormal > 0) {
-                const serie = seriesPorLinea.get(String(linea.linea_id)) ?? null;
-                const remisionId = serie ? await this.seriesService.crearYVincular(manager, carritoId, String(linea.linea_id), articuloId, contexto.sucursalId, serie, precio, 1) : null;
-                resultado.push({
-                    articulo_id: articuloId,
-                    cantidad: cantidadNormal,
-                    precio,
-                    total: this.dinero(Number(precio) * cantidadNormal),
-                    remision_articulo_id: remisionId,
-                    serie_fabricante: serie,
-                    estado_articulo_id: '1',
-                    combo_id: null,
-                    is_remision: 1,
-                    es_regalia: esRegalia,
-                });
+            const lineaId = String(linea.linea_id);
+            const seriesLinea = seriesPorLinea.get(lineaId);
+            let indiceSerie = 0;
+            for (const [cantidadStock, estado] of [[cantidadNormal, 1], [cantidadConsignada, 2]] as const) {
+                if (!cantidadStock) continue;
 
-                stock.normal -= cantidadNormal;
+                if (seriesLinea) {
+                    for (const serie of seriesLinea.slice(indiceSerie, indiceSerie + cantidadStock)) {
+                        // El carrito solo admite una remisión vinculada directamente a cada línea.
+                        const remisionId = cantidad === 1
+                            ? await this.seriesService.crearYVincular(manager, carritoId, lineaId, articuloId, contexto.sucursalId, serie, precio, estado)
+                            : null;
+                        resultado.push({
+                            articulo_id: articuloId,
+                            cantidad: 1,
+                            precio,
+                            total: precio,
+                            remision_articulo_id: remisionId,
+                            serie_fabricante: serie,
+                            estado_articulo_id: String(estado),
+                            combo_id: null,
+                            is_remision: 1,
+                            es_regalia: esRegalia,
+                        });
+                    }
+                    indiceSerie += cantidadStock;
+                } else {
+                    resultado.push({
+                        articulo_id: articuloId,
+                        cantidad: cantidadStock,
+                        precio,
+                        total: this.dinero(Number(precio) * cantidadStock),
+                        remision_articulo_id: null,
+                        serie_fabricante: null,
+                        estado_articulo_id: String(estado),
+                        combo_id: null,
+                        is_remision: 1,
+                        es_regalia: esRegalia,
+                    });
+                }
             }
 
-            if (cantidadConsignada > 0) {
-                const serie = seriesPorLinea.get(String(linea.linea_id)) ?? null;
-                const remisionId = serie ? await this.seriesService.crearYVincular(manager, carritoId, String(linea.linea_id), articuloId, contexto.sucursalId, serie, precio, 2) : null;
-                resultado.push({
-                    articulo_id: articuloId,
-                    cantidad: cantidadConsignada,
-                    precio,
-                    total: this.dinero(Number(precio) * cantidadConsignada),
-                    remision_articulo_id: remisionId,
-                    serie_fabricante: serie,
-                    estado_articulo_id: '2',
-                    combo_id: null,
-                    is_remision: 1,
-                    es_regalia: esRegalia,
-                });
-
-                stock.consignado -= cantidadConsignada;
-            }
+            stock.normal -= cantidadNormal;
+            stock.consignado -= cantidadConsignada;
         }
 
         return resultado;

@@ -41,4 +41,7 @@ export class HistorialCajas {
   @Column({ type: 'varchar', length: 250, nullable: true })
   historial?: string | null;
 
+  @Column({ type: 'json', nullable: true })
+  revision_auditoria?: { cierre_id: string; referencia: string; auditor_id: string; fecha: string } | null;
+
 }

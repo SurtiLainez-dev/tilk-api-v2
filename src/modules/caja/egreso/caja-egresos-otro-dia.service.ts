@@ -238,6 +238,8 @@ export class CajaEgresosOtroDiaService {
             await queryRunner.query(`
                 UPDATE cierre_cajas
                 SET total_acumulado = ?,
+                    comentario_revision = CASE WHEN revisado = 1 THEN NULL ELSE comentario_revision END,
+                    revisado = 0,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = ?
             `, [nuevoSaldo, cierre.id]);

@@ -77,7 +77,7 @@ export class CajaHistorialCierresService {
     // NORMALIZAR COMPROBANTES DE EGRESOS
     // ==========================================
 
-    private normalizarEgreso(registro: any) {
+    normalizarEgreso(registro: any) {
         const referencia = String(registro.referencia ?? '').trim();
         const partes = referencia.split(' | ');
 
@@ -110,7 +110,7 @@ export class CajaHistorialCierresService {
             comprobante: {
                 disponible: true,
                 tipo: 'application/pdf',
-                path: String(registro.historial).trim(),
+                path: String(registro.historial ?? '').trim(),
             },
         };
     }
