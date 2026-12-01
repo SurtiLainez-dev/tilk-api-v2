@@ -266,6 +266,7 @@ export class PostearCuentaHistorialCajaService {
 
             const nombreForma = String(formas[0].nombre ?? '').trim().toUpperCase();
             const esEfectivo = formaPagoId === '3';
+            const totalHistorial = formaPagoId === '12' ? '0.00' : total.toFixed(2);
 
             this.logger.log(
                 `[VALIDAR_EFECTIVO] ID=${formaPagoId}, ` +
@@ -301,7 +302,7 @@ export class PostearCuentaHistorialCajaService {
                 tipo_documento: tipoDocumento,
                 recibo_id: reciboId,
                 factura_id: facturaId,
-                total: total.toFixed(2),
+                total: totalHistorial,
                 fecha,
                 tipo,
             })}`);
@@ -329,7 +330,7 @@ export class PostearCuentaHistorialCajaService {
                 tipoDocumento,
                 reciboId,
                 facturaId,
-                total.toFixed(2),
+                totalHistorial,
                 fecha,
                 tipo,
                 historial,
@@ -419,7 +420,7 @@ export class PostearCuentaHistorialCajaService {
 
             this.logger.log(
                 `[HISTORIAL_CAJA] Documento=${referencia}, ` +
-                `forma=${nombreForma}, efectivo=${esEfectivo}, total=${total.toFixed(2)}`,
+                `forma=${nombreForma}, efectivo=${esEfectivo}, total=${totalHistorial}`,
             );
 
             // ==========================================
@@ -433,7 +434,7 @@ export class PostearCuentaHistorialCajaService {
                 referencia,
                 tipo_documento: tipoDocumento,
                 forma_pago_id: formaPagoId,
-                total: total.toFixed(2),
+                total: totalHistorial,
                 fecha,
                 tipo,
                 historial,

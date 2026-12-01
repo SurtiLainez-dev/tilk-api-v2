@@ -200,7 +200,7 @@ import { CajaEgresosOtroDiaService } from './egreso/caja-egresos-otro-dia.servic
 
         // Compartido con otros módulos
         CajaVentaContadoService,
-        DocumentosModule,
+        forwardRef(() => DocumentosModule),
     ],
 })
 export class CajaModule {}

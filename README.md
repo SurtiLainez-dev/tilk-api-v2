@@ -171,3 +171,16 @@ Nest is an MIT-licensed open source project. It can grow thanks to the sponsors 
 ## License
 
 Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+
+## Web pública de Surtilaínez
+
+Nuxt consume las rutas de `/api/web` mediante el puerto 3100 publicado en
+`compose.yaml`. Para habilitar las fichas, configura en el entorno de NestJS:
+
+- `WEB_RECAPTCHA_SECRET` con la clave secreta correspondiente a la clave pública v3 de Shofy.
+- `WEB_GARANTIAS_SECRET` con un secreto aleatorio de al menos 32 caracteres para firmar sesiones.
+- `WEB_RECAPTCHA_HOSTS` con los dominios permitidos separados por comas si difieren de `surtilainez.com,www.surtilainez.com`.
+
+La aplicación utiliza la configuración existente de DigitalOcean Spaces. Las
+evidencias quedan privadas y se guardan en `ficha_garantia_archivos` al enviar
+la ficha. Los QR de recibos impresos conservan la ruta `/surti/qr/:token`.

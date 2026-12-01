@@ -1,3 +1,4 @@
+import { WebPublicaModule } from './modules/web-publica/web-publica.module.js';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
@@ -37,6 +38,7 @@ import { DireccionesModule } from './modules/direcciones/direcciones.module.js';
     }),
 
     DatabaseModule,
+    WebPublicaModule,
 
     // MÓDULOS EXISTENTES
     SpacesModule,
