@@ -342,13 +342,29 @@ export class PostearCuentaProcesarService {
         const userId = this.validarId(datos.user_id, 'user_id');
         const formaPagoId = this.validarId(datos.forma_pago_id, 'forma_pago_id');
         const seleccion = datos.notas_credito ?? [];
-        if (!Array.isArray(seleccion) || seleccion.length > 100 ||
-            seleccion.some(slug => typeof slug !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(slug))) {
+        if (!Array.isArray(seleccion) || seleccion.length > 100) {
             throw new BadRequestException('La selección de notas de crédito no es válida.');
         }
-        const notas: string[] = seleccion.map(slug => slug.toLowerCase());
+        const importes = new Map<string, number>();
+        const notas: string[] = seleccion.map(item => {
+            const slug = typeof item === 'string' ? item : item?.slug;
+            if (typeof slug !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(slug)) {
+                throw new BadRequestException('La selección de notas de crédito no es válida.');
+            }
+            const clave = slug.toLowerCase();
+            if (typeof item !== 'string') {
+                const importe = this.centavos(item.monto, 'Monto de la nota');
+                if (importe <= 0) throw new BadRequestException('El monto de cada nota debe ser mayor que cero.');
+                importes.set(clave, importe);
+            }
+            return clave;
+        });
         if ((formaPagoId === '12') !== (notas.length > 0)) {
             throw new BadRequestException('Selecciona las notas de crédito para el abono.');
+        }
+        if (new Set(notas).size !== notas.length || (importes.size &&
+            (importes.size !== notas.length || [...importes.values()].reduce((total, importe) => total + importe, 0) !== monto))) {
+            throw new BadRequestException('Los importes de las notas deben coincidir con el monto del abono.');
         }
 
         if (typeof datos.venta_slug !== 'string' || !datos.venta_slug.trim()) {
@@ -466,7 +482,7 @@ export class PostearCuentaProcesarService {
 
             const aplicaciones = formaPagoId === '12'
                 ? await this.notasCredito.preparar(manager, '', notas, this.dinero(monto), datos.operacion_id.toLowerCase(),
-                    { id: String(operacion.venta_id), clienteId: String(venta.cliente_id) })
+                    { id: String(operacion.venta_id), clienteId: String(venta.cliente_id), importes: importes.size ? importes : undefined })
                 : [];
 
             // 6. Bloquear obligaciones.
