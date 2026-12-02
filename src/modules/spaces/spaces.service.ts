@@ -130,6 +130,7 @@ export class SpacesService implements OnModuleInit {
     async generarUrlFirmada(
         path: string,
         duracion: number = 300,
+        disposicion: 'inline' | 'attachment' = 'inline',
     ): Promise<string> {
         if (typeof path !== 'string' || !path.trim()) {
             throw new BadRequestException(
@@ -174,7 +175,7 @@ export class SpacesService implements OnModuleInit {
         const comando = new GetObjectCommand({
             Bucket: this.bucket,
             Key: key,
-            ResponseContentDisposition: 'inline',
+            ResponseContentDisposition: disposicion,
         });
 
         return getSignedUrl(this.cliente, comando, {

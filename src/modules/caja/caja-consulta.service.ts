@@ -341,6 +341,55 @@ hc.fecha DESC,
         ) as Promise<HistorialCajaRow[]>;
     }
 
+    async consultarCajasHoy() {
+        const { fecha } = this.fechaConsulta();
+        const filas: Array<{
+            slug: string; codigo: string; sucursal: string | null; saldo_actual: number;
+            tipo_documento: number; tipo: number | null; forma_pago_id: number;
+            importe: number | string; movimientos: number | string;
+        }> = await this.dataSource.query(`
+            SELECT c.slug, c.codigo, s.nombre sucursal, c.total saldo_actual,
+                   h.tipo_documento, h.tipo, h.forma_pago_id, h.importe, h.movimientos
+            FROM cajas c
+            LEFT JOIN sucursals s ON s.id = c.sucursal_id
+            LEFT JOIN (
+                SELECT cajas_id, tipo_documento, tipo, forma_pago_id,
+                       SUM(total) importe, COUNT(*) movimientos
+                FROM historial_cajas WHERE fecha = ?
+                GROUP BY cajas_id, tipo_documento, tipo, forma_pago_id
+            ) h ON h.cajas_id = c.id
+            ORDER BY s.nombre, c.codigo, c.id
+        `, [fecha]);
+        const cajas = new Map<string, {
+            slug: string; codigo: string; sucursal: string | null; saldo_actual: number;
+            ingresos: number; egresos: number; movimientos: number;
+        }>();
+        for (const fila of filas) {
+            const { slug, codigo, sucursal, saldo_actual } = fila;
+            const caja = cajas.get(slug) ?? {
+                slug, codigo, sucursal, saldo_actual: this.dinero(this.numero(saldo_actual)),
+                ingresos: 0, egresos: 0, movimientos: 0,
+            };
+            const movimientos = this.numero(fila.movimientos);
+            if (movimientos) {
+                const { efecto } = this.clasificar(
+                    this.numero(fila.tipo_documento), this.numero(fila.tipo), this.numero(fila.forma_pago_id),
+                );
+                if (efecto === 'INGRESO') caja.ingresos += this.numero(fila.importe);
+                if (efecto === 'EGRESO') caja.egresos += this.numero(fila.importe);
+                caja.movimientos += movimientos;
+            }
+            cajas.set(slug, caja);
+        }
+        return {
+            fecha,
+            cajas: Array.from(cajas.values(), caja => ({
+                ...caja, ingresos: this.dinero(caja.ingresos), egresos: this.dinero(caja.egresos),
+                neto: this.dinero(caja.ingresos - caja.egresos),
+            })),
+        };
+    }
+
     // ============================================
     // MÉTODO PRINCIPAL
     // ============================================

@@ -253,6 +253,8 @@ export * from './web-publicacion-compartidos.entity.js';
 export * from './web-publicacion-lecturas.entity.js';
 export * from './web-publicacion-reacciones.entity.js';
 export * from './web-publicaciones.entity.js';
+export * from './web-publicacion-extras.entity.js';
+export * from './web-publicacion-comentarios.entity.js';
 export * from './web-top20-articulos.entity.js';
 export * from './websockets-statistics-entries.entity.js';
 export * from './caja-sesiones.entity.js';

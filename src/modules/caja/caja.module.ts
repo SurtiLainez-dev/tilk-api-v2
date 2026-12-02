@@ -2,6 +2,7 @@ import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { CajaController } from './caja.controller.js';
+import { CajasHoyController } from './cajas-hoy.controller.js';
 import { CajaService } from './caja.service.js';
 import { CajaSesionService } from './caja-sesion.service.js';
 import { CajaCredencialesService } from './caja-credenciales.service.js';
@@ -112,6 +113,7 @@ import { CajaEgresosOtroDiaService } from './egreso/caja-egresos-otro-dia.servic
 
     controllers: [
         CajaController,
+        CajasHoyController,
         FormasPagoController,
         CajaEgresosController,
 
