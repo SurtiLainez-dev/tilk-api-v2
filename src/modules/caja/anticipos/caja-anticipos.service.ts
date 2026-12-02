@@ -361,10 +361,8 @@ export class CajaAnticiposService {
                     throw new NotFoundException('No se encontró la forma de pago.');
                 }
 
-                // Únicamente dinero efectivamente recibido.
-                // Actualmente se habilitan efectivo y tarjeta.
-
-                if (!['3', '5'].includes(formaPagoId)) {
+                // Efectivo, POS Atlántida y POS Ficohsa.
+                if (!['3', '5', '11'].includes(formaPagoId)) {
                     throw new BadRequestException('La forma de pago no está habilitada para anticipos.');
                 }
 
