@@ -8,6 +8,9 @@ export class PoliticaGarantias {
   @Column({ name: 'contacto_proveedor_id', type: 'bigint', unsigned: true })
   contacto_proveedor_id!: string;
 
+  @Column({ name: 'proveedor_id', type: 'bigint', unsigned: true })
+  proveedor_id!: string;
+
   @Column({ name: 'cod', type: 'varchar', length: 15 })
   cod!: string;
 

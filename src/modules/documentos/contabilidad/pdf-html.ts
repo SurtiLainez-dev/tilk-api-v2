@@ -27,6 +27,10 @@ export async function generarPdfHtml(
         paginar ? readFile(new URL('./templates/pie-pagina-contable.html', import.meta.url), 'utf8') : undefined,
     ]);
     const html = completarHtml(plantilla, { ...datos, LOGO: 'data:image/png;base64,' + logo.toString('base64') });
+    return imprimirHtmlCarta(html, pie);
+}
+
+export async function imprimirHtmlCarta(html: string, pie?: string): Promise<Buffer> {
     const browser = await puppeteer.launch({
         headless: true,
         executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
@@ -44,7 +48,7 @@ export async function generarPdfHtml(
             format: 'Letter',
             preferCSSPageSize: true,
             printBackground: true,
-            displayHeaderFooter: paginar,
+            displayHeaderFooter: Boolean(pie),
             headerTemplate: '<span></span>',
             footerTemplate: pie,
         }));

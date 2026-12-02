@@ -13,20 +13,26 @@ import { InventarioStockService } from './inventario-stock.service.js';
 
 // Módulo de precios
 import { PreciosModule } from './precios/precios.module.js';
+import { PermisosModule } from '../../common/permisos/permisos.module.js';
+import { SeriesFacturacionController } from './series-facturacion.controller.js';
+import { SeriesFacturacionService } from './series-facturacion.service.js';
 
 @Module({
     imports: [
         CajaModule,
         PreciosModule,
+        PermisosModule,
     ],
 
     controllers: [
         InventarioController,
+        SeriesFacturacionController,
     ],
 
     providers: [
         InventarioService,
         InventarioStockService,
+        SeriesFacturacionService,
     ],
 
     exports: [

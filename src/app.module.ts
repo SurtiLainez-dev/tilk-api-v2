@@ -1,4 +1,5 @@
 import { WebPublicaModule } from './modules/web-publica/web-publica.module.js';
+import { PoliticasGarantiaModule } from './modules/politicas-garantia/politicas-garantia.module.js';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 
@@ -39,6 +40,7 @@ import { DireccionesModule } from './modules/direcciones/direcciones.module.js';
 
     DatabaseModule,
     WebPublicaModule,
+    PoliticasGarantiaModule,
 
     // MÓDULOS EXISTENTES
     SpacesModule,
