@@ -41,7 +41,7 @@ export class ProcesoTraspasosEntity {
   @Column({ name: 'url_boleta', type: 'varchar', length: 255, nullable: true })
   url_boleta!: string | null;
 
-  @Column({ name: 'estado', type: 'enum', enum: ['CREADO', 'NO PROCEDE - VENTA NO CANCELADA', 'NO PROCEDE - FALTA DOCUMENTACION', 'CASO ENVIADO', 'CASO RETORNADO EXITOSAMENTE', 'CASO ENVIADO AL IP', 'LISTO PARA ENTREGA', 'ENTREGADO', 'REENVIADO', 'TRASPASO RECIBIDO'] })
+  @Column({ name: 'estado', type: 'enum', enum: ['CREADO', 'NO PROCEDE - VENTA NO CANCELADA', 'NO PROCEDE - FALTA DOCUMENTACION', 'CASO ENVIADO', 'CASO RETORNADO EXITOSAMENTE', 'CASO ENVIADO AL IP', 'LISTO PARA ENTREGA', 'ENTREGADO', 'REENVIADO', 'TRASPASO RECIBIDO', 'ENVIADO AL NOTARIO'] })
   estado!: string;
 
   @Column({ name: 'fecha_enviado', type: 'date', nullable: true })

@@ -3,7 +3,7 @@ CREATE TABLE tk2_ct_tipos_gastos (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     empresa_id BIGINT UNSIGNED NOT NULL,
     sucursal_id BIGINT UNSIGNED NOT NULL,
-    tk2_cuenta_id BIGINT UNSIGNED NOT NULL,
+    tk2_cuenta_id BIGINT UNSIGNED NULL,
     nombre VARCHAR(120) NOT NULL,
     detalle VARCHAR(500) NULL,
     created_by BIGINT UNSIGNED NOT NULL,

@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post, Req, UsePipes, ValidationPipe } from '@nestjs/common';
 import type { AuthenticatedRequest } from '../../../auth/guards/passport-auth.guard.js';
-import { CrearMaestraGastoDto, CrearTipoGastoDto, DatosTipoGastoDto } from './tipos-gastos.dto.js';
+import { CrearMaestraGastoDto, CrearTipoGastoDto, DatosTipoGastoDto, EditarTipoGastoDto } from './tipos-gastos.dto.js';
 import { TiposGastosService } from './tipos-gastos.service.js';
 
 @Controller('contabilidad/tipos-gastos')
@@ -28,6 +28,11 @@ export class TiposGastosController {
         return this.tipos.crearMaestra(String(req.user.id), dto);
     }
 
+    @Patch('subcuentas/:id')
+    editarSubcuenta(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Body() dto: DatosTipoGastoDto) {
+        return this.tipos.editarSubcuenta(String(req.user.id), id, dto);
+    }
+
     @Patch('maestras/:id')
     editarMaestra(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Body() dto: DatosTipoGastoDto) {
         return this.tipos.editarMaestra(String(req.user.id), id, dto);
@@ -39,7 +44,7 @@ export class TiposGastosController {
     }
 
     @Patch(':id')
-    editar(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Body() dto: DatosTipoGastoDto) {
+    editar(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Body() dto: EditarTipoGastoDto) {
         return this.tipos.editar(String(req.user.id), id, dto);
     }
 }

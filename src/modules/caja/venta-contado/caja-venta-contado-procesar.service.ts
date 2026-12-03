@@ -642,6 +642,7 @@ export class CajaVentaContadoProcesarService {
             `
                 UPDATE carrito_compras
                 SET
+                    estado = 'CONVERTIDO_VENTA',
                     estado_visible = 0,
                     updated_at = ?
                 WHERE id = ?

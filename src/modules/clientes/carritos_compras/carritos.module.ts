@@ -10,10 +10,13 @@ import { CarritosGuardarService } from './carritos-guardar.service.js';
 import { CarritosRegaliasService } from './carritos-regalias.service.js';
 import { CarritosFacturacionController } from './carritos-facturacion.controller.js';
 import { CarritosFacturacionService } from './carritos-facturacion.service.js';
+import { CarritosUnidadesService } from './carritos-unidades.service.js';
+import { PermisosModule } from '../../../common/permisos/permisos.module.js';
 
 @Module({
     imports: [
         CajaModule,
+        PermisosModule,
     ],
 
     controllers: [
@@ -27,7 +30,8 @@ import { CarritosFacturacionService } from './carritos-facturacion.service.js';
         CarritosArticulosService,
         CarritosGuardarService,
         CarritosRegaliasService,
-        CarritosFacturacionService
+        CarritosFacturacionService,
+        CarritosUnidadesService,
     ],
 
     exports: [

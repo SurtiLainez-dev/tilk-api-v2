@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 
 const ID = /^[1-9]\d{0,19}$/;
 
@@ -28,4 +28,18 @@ export class CrearTipoGastoDto extends DatosTipoGastoDto {
 export class CrearMaestraGastoDto extends DatosTipoGastoDto {
     @IsIn(['6.1', '6.2'])
     grupo!: '6.1' | '6.2';
+
+    @IsOptional()
+    @IsBoolean()
+    agrupadora?: boolean;
+
+    @IsOptional()
+    @Matches(ID)
+    agrupadora_id?: string;
+}
+
+export class EditarTipoGastoDto extends DatosTipoGastoDto {
+    @IsOptional()
+    @Matches(ID)
+    maestra_id?: string;
 }

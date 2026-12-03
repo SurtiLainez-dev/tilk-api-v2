@@ -3,10 +3,11 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, type EntityManager } from 'typeorm';
 import { PermisosService } from '../../../common/permisos/permisos.service.js';
 import { sufijoCuentaSucursal } from '../sucursales/codigo-sucursal.js';
-import type { CrearMaestraGastoDto, CrearTipoGastoDto, DatosTipoGastoDto } from './tipos-gastos.dto.js';
+import type { CrearMaestraGastoDto, CrearTipoGastoDto, DatosTipoGastoDto, EditarTipoGastoDto } from './tipos-gastos.dto.js';
 
 type Cuenta = {
     id: string;
+    rol_catalogo_gastos: 'AGRUPADORA' | 'RETIRADA' | null;
     padre_id: string;
     codigo: string;
     nombre: string;
@@ -67,12 +68,13 @@ export class TiposGastosService {
         return this.dataSource.query(
             `SELECT CAST(t.id AS CHAR) id, t.nombre, t.detalle, CAST(t.sucursal_id AS CHAR) sucursal_id,
                     s.nombre sucursal, CAST(t.tk2_cuenta_id AS CHAR) cuenta_id,
-                    c.codigo cuenta_codigo, m.nombre maestra
+                    c.codigo cuenta_codigo, m.nombre maestra, a.nombre agrupadora
              FROM tk2_ct_tipos_gastos t
              JOIN sucursals s ON s.id = t.sucursal_id AND s.empresa_contable_tk2_id = t.empresa_id
-             JOIN tk2_ct_cuentas c ON c.empresa_id = t.empresa_id AND c.id = t.tk2_cuenta_id
-             JOIN tk2_ct_cuentas m ON m.empresa_id = c.empresa_id AND m.id = c.padre_id
-             WHERE t.empresa_id = ? ORDER BY s.nombre, t.nombre, t.id`, [empresa],
+             LEFT JOIN tk2_ct_cuentas c ON c.empresa_id = t.empresa_id AND c.id = t.tk2_cuenta_id
+             LEFT JOIN tk2_ct_cuentas m ON m.empresa_id = c.empresa_id AND m.id = c.padre_id
+             LEFT JOIN tk2_ct_cuentas a ON a.empresa_id = m.empresa_id AND a.id = m.padre_id AND a.rol_catalogo_gastos = 'AGRUPADORA'
+             WHERE t.empresa_id = ? AND c.rol_catalogo_gastos IS NULL AND m.rol_catalogo_gastos IS NULL ORDER BY s.nombre, t.nombre, t.id`, [empresa],
         );
     }
 
@@ -84,14 +86,34 @@ export class TiposGastosService {
         );
         const maestras = await this.dataSource.query(
             `SELECT CAST(m.id AS CHAR) id, m.codigo, m.nombre, m.descripcion detalle,
-                    g.codigo grupo, g.nombre grupo_nombre
+                    g.codigo grupo, g.nombre grupo_nombre, m.rol_catalogo_gastos rol,
+                    CASE WHEN a.rol_catalogo_gastos = 'AGRUPADORA' THEN a.nombre END agrupadora
              FROM tk2_ct_cuentas m
-             JOIN tk2_ct_cuentas g ON g.empresa_id = m.empresa_id AND g.id = m.padre_id
+             JOIN tk2_ct_cuentas a ON a.empresa_id = m.empresa_id AND a.id = m.padre_id
+             JOIN tk2_ct_cuentas g ON g.empresa_id = a.empresa_id
+               AND g.id = CASE WHEN a.rol_catalogo_gastos = 'AGRUPADORA' THEN a.padre_id ELSE a.id END
              WHERE m.empresa_id = ? AND g.codigo IN ('6.1', '6.2')
                AND g.clase = 'GASTO' AND g.activa = 1 AND m.clase = 'GASTO' AND m.activa = 1
+               AND NOT (m.rol_catalogo_gastos <=> 'RETIRADA') AND a.activa = 1
              ORDER BY m.codigo`, [empresa],
         );
-        return { sucursales, maestras };
+        const subcuentas = await this.subcuentasAgrupadas(this.dataSource.manager, empresa);
+        return { sucursales, maestras, subcuentas };
+    }
+
+    private async subcuentasAgrupadas(em: EntityManager, empresa: string, id?: string) {
+        return em.query(
+            `SELECT CAST(c.id AS CHAR) id, c.codigo, c.nombre, c.descripcion detalle, CAST(m.id AS CHAR) maestra_id
+             FROM tk2_ct_cuentas c
+             JOIN tk2_ct_cuentas m ON m.id = c.padre_id AND m.empresa_id = c.empresa_id
+             JOIN tk2_ct_cuentas a ON a.id = m.padre_id AND a.empresa_id = m.empresa_id
+             JOIN tk2_ct_cuentas g ON g.id = a.padre_id AND g.empresa_id = a.empresa_id
+             WHERE c.empresa_id = ? AND g.codigo IN ('6.1', '6.2')
+               AND a.rol_catalogo_gastos = 'AGRUPADORA' AND m.rol_catalogo_gastos IS NULL
+               AND c.clase = 'GASTO' AND c.activa = 1 AND c.permite_movimiento = 1
+               AND c.rol_catalogo_gastos IS NULL AND c.codigo LIKE CONCAT(m.codigo, '.S%')
+             ${id ? 'AND c.id = ?' : ''} ORDER BY c.codigo`, id ? [empresa, id] : [empresa],
+        );
     }
 
     async cuentas(usuario: string, id: string) {
@@ -99,14 +121,17 @@ export class TiposGastosService {
         await this.sucursal(this.dataSource.manager, empresa, id);
         return this.dataSource.query(
             `SELECT CAST(c.id AS CHAR) id, c.codigo, c.nombre, CAST(m.id AS CHAR) maestra_id,
-                    m.nombre maestra, CAST(t.id AS CHAR) tipo_id, t.nombre tipo_nombre
+                    m.nombre maestra, CASE WHEN a.rol_catalogo_gastos = 'AGRUPADORA' THEN a.nombre END agrupadora, CAST(t.id AS CHAR) tipo_id, t.nombre tipo_nombre
              FROM tk2_ct_cuentas c
              JOIN tk2_ct_cuentas m ON m.empresa_id = c.empresa_id AND m.id = c.padre_id
-             JOIN tk2_ct_cuentas g ON g.empresa_id = m.empresa_id AND g.id = m.padre_id
+             JOIN tk2_ct_cuentas a ON a.empresa_id = m.empresa_id AND a.id = m.padre_id
+             JOIN tk2_ct_cuentas g ON g.empresa_id = a.empresa_id
+               AND g.id = CASE WHEN a.rol_catalogo_gastos = 'AGRUPADORA' THEN a.padre_id ELSE a.id END
              LEFT JOIN tk2_ct_tipos_gastos t ON t.empresa_id = c.empresa_id AND t.tk2_cuenta_id = c.id
              WHERE c.empresa_id = ? AND c.codigo = CONCAT(m.codigo, ?)
                AND g.codigo IN ('6.1', '6.2') AND g.clase = 'GASTO' AND g.activa = 1
-               AND m.activa = 1 AND m.clase = 'GASTO'
+               AND m.activa = 1 AND m.clase = 'GASTO' AND a.activa = 1
+               AND m.rol_catalogo_gastos IS NULL AND c.rol_catalogo_gastos IS NULL
                AND c.activa = 1 AND c.clase = 'GASTO' AND c.permite_movimiento = 1
                AND c.naturaleza = m.naturaleza
              ORDER BY c.codigo`, [empresa, sufijoCuentaSucursal(id)],
@@ -117,11 +142,14 @@ export class TiposGastosService {
         this.validarId(id);
         const [cuenta] = await em.query(
             `SELECT CAST(m.id AS CHAR) id, CAST(m.padre_id AS CHAR) padre_id,
-                    m.codigo, m.nombre, m.nivel, m.naturaleza, m.permite_movimiento
+                    m.codigo, m.nombre, m.nivel, m.naturaleza, m.permite_movimiento, m.rol_catalogo_gastos
              FROM tk2_ct_cuentas m
-             JOIN tk2_ct_cuentas g ON g.empresa_id = m.empresa_id AND g.id = m.padre_id
+             JOIN tk2_ct_cuentas a ON a.empresa_id = m.empresa_id AND a.id = m.padre_id
+             JOIN tk2_ct_cuentas g ON g.empresa_id = a.empresa_id
+               AND g.id = CASE WHEN a.rol_catalogo_gastos = 'AGRUPADORA' THEN a.padre_id ELSE a.id END
              WHERE m.empresa_id = ? AND m.id = ? AND g.codigo IN ('6.1', '6.2')
-               AND g.clase = 'GASTO' AND g.activa = 1 AND m.clase = 'GASTO' AND m.activa = 1`, [empresa, id],
+               AND g.clase = 'GASTO' AND g.activa = 1 AND m.clase = 'GASTO' AND m.activa = 1
+               AND NOT (m.rol_catalogo_gastos <=> 'RETIRADA') AND a.activa = 1`, [empresa, id],
         );
         if (!cuenta) throw new NotFoundException('Cuenta maestra de gastos no disponible.');
         return cuenta;
@@ -129,7 +157,7 @@ export class TiposGastosService {
 
     private async validarNombreMaestra(em: EntityManager, empresa: string, padre: string, nombre: string, id?: string) {
         const [duplicada] = await em.query(
-            `SELECT id FROM tk2_ct_cuentas WHERE empresa_id = ? AND padre_id = ? AND nombre = ?
+            `SELECT id FROM tk2_ct_cuentas WHERE empresa_id = ? AND padre_id = ? AND nombre = ? AND NOT (rol_catalogo_gastos <=> 'RETIRADA')
                ${id ? 'AND id <> ?' : ''} LIMIT 1`, id ? [empresa, padre, nombre, id] : [empresa, padre, nombre],
         );
         if (duplicada) throw new ConflictException('Ya existe una cuenta con ese nombre en el grupo.');
@@ -137,17 +165,17 @@ export class TiposGastosService {
 
     private async insertarCuenta(
         em: EntityManager, empresa: string, usuario: string, padre: Cuenta,
-        codigo: string, nombre: string, detalle: string | null, movimiento: boolean,
+        codigo: string, nombre: string, detalle: string | null, movimiento: boolean, rol: 'AGRUPADORA' | null = null,
     ): Promise<string> {
         if (codigo.length > 40) throw new ConflictException('El código supera la longitud del catálogo.');
         const slug = randomUUID();
         await em.query(
             `INSERT INTO tk2_ct_cuentas
                 (slug, empresa_id, padre_id, codigo, nombre, descripcion, clase, naturaleza,
-                 nivel, permite_movimiento, created_by)
-             VALUES (?, ?, ?, ?, ?, ?, 'GASTO', ?, ?, ?, ?)`,
+                 nivel, permite_movimiento, created_by, rol_catalogo_gastos)
+             VALUES (?, ?, ?, ?, ?, ?, 'GASTO', ?, ?, ?, ?, ?)`,
             [slug, empresa, padre.id, codigo, nombre, detalle, padre.naturaleza, Number(padre.nivel) + 1,
-                Number(movimiento), usuario],
+                Number(movimiento), usuario, rol],
         );
         const [cuenta] = await em.query('SELECT CAST(id AS CHAR) id FROM tk2_ct_cuentas WHERE slug = ?', [slug]);
         return cuenta.id;
@@ -161,9 +189,19 @@ export class TiposGastosService {
                    AND permite_movimiento = 0`, [empresa, dto.grupo],
             );
             if (!grupo) throw new NotFoundException('Grupo de gastos no disponible.');
+            let padre = grupo;
+            if (dto.agrupadora_id) {
+                padre = await this.maestra(em, empresa, dto.agrupadora_id);
+                if (padre.rol_catalogo_gastos !== 'AGRUPADORA' || padre.padre_id !== grupo.id || Number(padre.permite_movimiento)) {
+                    throw new BadRequestException('Selecciona una cuenta agrupadora del grupo contable indicado.');
+                }
+            } else if (!dto.agrupadora) {
+                throw new BadRequestException('Selecciona una cuenta agrupadora para la cuenta maestra.');
+            }
+            if (dto.agrupadora && dto.agrupadora_id) throw new BadRequestException('Una agrupadora depende del grupo contable.');
             const nombre = dto.nombre.trim();
-            await this.validarNombreMaestra(em, empresa, grupo.id, nombre);
-            const prefijo = grupo.codigo + '.';
+            await this.validarNombreMaestra(em, empresa, padre.id, nombre);
+            const prefijo = padre.codigo + '.';
             const cuentas: Array<{ codigo: string }> = await em.query(
                 'SELECT codigo FROM tk2_ct_cuentas WHERE empresa_id = ? AND codigo LIKE ?',
                 [empresa, prefijo + '%'],
@@ -177,8 +215,22 @@ export class TiposGastosService {
                 }
             }
             const codigo = prefijo + String(mayor + 1n).padStart(2, '0');
-            const id = await this.insertarCuenta(em, empresa, usuario, grupo, codigo, nombre, dto.detalle?.trim() || null, false);
+            const id = await this.insertarCuenta(em, empresa, usuario, padre, codigo, nombre, dto.detalle?.trim() || null, false,
+                dto.agrupadora ? 'AGRUPADORA' : null);
             return { id, codigo, nombre };
+        });
+    }
+
+    async editarSubcuenta(usuario: string, id: string, dto: DatosTipoGastoDto) {
+        this.validarId(id);
+        return this.escribir(usuario, async (em, empresa) => {
+            const [cuenta] = await this.subcuentasAgrupadas(em, empresa, id);
+            if (!cuenta) throw new NotFoundException('Subcuenta de gastos no disponible.');
+            await em.query(
+                'UPDATE tk2_ct_cuentas SET nombre = ?, descripcion = ?, updated_by = ? WHERE empresa_id = ? AND id = ?',
+                [dto.nombre.trim(), dto.detalle?.trim() || null, usuario, empresa, id],
+            );
+            return { id, codigo: cuenta.codigo };
         });
     }
 
@@ -213,44 +265,56 @@ export class TiposGastosService {
         );
     }
 
+    private async resolverCuenta(
+        em: EntityManager, empresa: string, usuario: string, sucursal: Sucursal,
+        seleccion: string, modo: CrearTipoGastoDto['modo'],
+    ) {
+        this.validarId(seleccion);
+        let maestraId = seleccion;
+        if (modo === 'SUBCUENTA') {
+            const [cuenta] = await em.query(
+                'SELECT CAST(padre_id AS CHAR) padre FROM tk2_ct_cuentas WHERE empresa_id = ? AND id = ?',
+                [empresa, seleccion],
+            );
+            if (!cuenta?.padre) throw new NotFoundException('Subcuenta de gastos no disponible.');
+            maestraId = cuenta.padre;
+        }
+        const maestra = await this.maestra(em, empresa, maestraId);
+        if (maestra.rol_catalogo_gastos === 'AGRUPADORA') {
+            throw new BadRequestException('Selecciona una cuenta maestra dentro de la agrupadora.');
+        }
+        const codigo = maestra.codigo + sufijoCuentaSucursal(sucursal.id);
+        const [existente] = await em.query(
+            `SELECT CAST(id AS CHAR) id, CAST(padre_id AS CHAR) padre_id, clase,
+                    naturaleza, activa, permite_movimiento, rol_catalogo_gastos
+             FROM tk2_ct_cuentas WHERE empresa_id = ? AND codigo = ?`, [empresa, codigo],
+        );
+        if (modo === 'SUBCUENTA' && existente?.id !== seleccion) {
+            throw new BadRequestException('La subcuenta seleccionada no corresponde a esta sucursal.');
+        }
+        if (existente && (existente.padre_id !== maestra.id || existente.clase !== 'GASTO' ||
+            existente.rol_catalogo_gastos !== null || existente.naturaleza !== maestra.naturaleza || Number(existente.activa) !== 1 ||
+            Number(existente.permite_movimiento) !== 1)) {
+            throw new ConflictException('La subcuenta de la sucursal tiene una configuración incompatible.');
+        }
+        if (existente) {
+            const [ocupada] = await em.query(
+                'SELECT nombre FROM tk2_ct_tipos_gastos WHERE empresa_id = ? AND tk2_cuenta_id = ?',
+                [empresa, existente.id],
+            );
+            if (ocupada) throw new ConflictException(`La subcuenta ya está vinculada a «${ocupada.nombre}».`);
+        }
+        await this.prepararMaestra(em, empresa, usuario, maestra);
+        const cuentaId = existente?.id ??
+            await this.insertarCuenta(em, empresa, usuario, maestra, codigo, sucursal.nombre, null, true);
+        return { cuentaId, codigo, existente };
+    }
+
     async crear(usuario: string, dto: CrearTipoGastoDto) {
         this.validarId(dto.cuenta_id);
         return this.escribir(usuario, async (em, empresa) => {
             const sucursal = await this.sucursal(em, empresa, dto.sucursal_id);
-            let maestraId = dto.cuenta_id;
-            if (dto.modo === 'SUBCUENTA') {
-                const [cuenta] = await em.query(
-                    'SELECT CAST(padre_id AS CHAR) padre FROM tk2_ct_cuentas WHERE empresa_id = ? AND id = ?',
-                    [empresa, dto.cuenta_id],
-                );
-                if (!cuenta?.padre) throw new NotFoundException('Subcuenta de gastos no disponible.');
-                maestraId = cuenta.padre;
-            }
-            const maestra = await this.maestra(em, empresa, maestraId);
-            const codigo = maestra.codigo + sufijoCuentaSucursal(sucursal.id);
-            const [existente] = await em.query(
-                `SELECT CAST(id AS CHAR) id, CAST(padre_id AS CHAR) padre_id, clase,
-                        naturaleza, activa, permite_movimiento
-                 FROM tk2_ct_cuentas WHERE empresa_id = ? AND codigo = ?`, [empresa, codigo],
-            );
-            if (dto.modo === 'SUBCUENTA' && existente?.id !== dto.cuenta_id) {
-                throw new BadRequestException('La subcuenta seleccionada no corresponde a esta sucursal.');
-            }
-            if (existente && (existente.padre_id !== maestra.id || existente.clase !== 'GASTO' ||
-                existente.naturaleza !== maestra.naturaleza || Number(existente.activa) !== 1 ||
-                Number(existente.permite_movimiento) !== 1)) {
-                throw new ConflictException('La subcuenta de la sucursal tiene una configuración incompatible.');
-            }
-            if (existente) {
-                const [ocupada] = await em.query(
-                    'SELECT nombre FROM tk2_ct_tipos_gastos WHERE empresa_id = ? AND tk2_cuenta_id = ?',
-                    [empresa, existente.id],
-                );
-                if (ocupada) throw new ConflictException(`La subcuenta ya está vinculada a «${ocupada.nombre}».`);
-            }
-            await this.prepararMaestra(em, empresa, usuario, maestra);
-            const cuentaId = existente?.id ??
-                await this.insertarCuenta(em, empresa, usuario, maestra, codigo, sucursal.nombre, null, true);
+            const { cuentaId, codigo, existente } = await this.resolverCuenta(em, empresa, usuario, sucursal, dto.cuenta_id, dto.modo);
             await em.query(
                 `INSERT INTO tk2_ct_tipos_gastos (empresa_id, sucursal_id, tk2_cuenta_id, nombre, detalle, created_by)
                  VALUES (?, ?, ?, ?, ?, ?)`, [empresa, sucursal.id, cuentaId, dto.nombre.trim(),
@@ -264,18 +328,24 @@ export class TiposGastosService {
         });
     }
 
-    async editar(usuario: string, id: string, dto: DatosTipoGastoDto) {
+    async editar(usuario: string, id: string, dto: EditarTipoGastoDto) {
         this.validarId(id);
         return this.escribir(usuario, async (em, empresa) => {
             const [tipo] = await em.query(
-                `SELECT t.id FROM tk2_ct_tipos_gastos t
+                `SELECT CAST(t.sucursal_id AS CHAR) sucursal_id, CAST(t.tk2_cuenta_id AS CHAR) cuenta_id FROM tk2_ct_tipos_gastos t
                  JOIN sucursals s ON s.id = t.sucursal_id AND s.empresa_contable_tk2_id = t.empresa_id
                  WHERE t.empresa_id = ? AND t.id = ?`, [empresa, id],
             );
             if (!tipo) throw new NotFoundException('Tipo de gasto no disponible.');
+            let cuentaId = tipo.cuenta_id;
+            if (dto.maestra_id) {
+                if (cuentaId !== null) throw new ConflictException('Este tipo de gasto ya tiene una cuenta vinculada.');
+                const sucursal = await this.sucursal(em, empresa, tipo.sucursal_id);
+                ({ cuentaId } = await this.resolverCuenta(em, empresa, usuario, sucursal, dto.maestra_id, 'MAESTRA'));
+            }
             await em.query(
-                'UPDATE tk2_ct_tipos_gastos SET nombre = ?, detalle = ?, updated_by = ? WHERE empresa_id = ? AND id = ?',
-                [dto.nombre.trim(), dto.detalle?.trim() || null, usuario, empresa, id],
+                'UPDATE tk2_ct_tipos_gastos SET nombre = ?, detalle = ?, tk2_cuenta_id = ?, updated_by = ? WHERE empresa_id = ? AND id = ?',
+                [dto.nombre.trim(), dto.detalle?.trim() || null, cuentaId, usuario, empresa, id],
             );
             return { id };
         });

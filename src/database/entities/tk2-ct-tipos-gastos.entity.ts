@@ -11,8 +11,8 @@ export class Tk2CtTiposGastos {
     @Column({ type: 'bigint', unsigned: true })
     sucursal_id!: string;
 
-    @Column({ type: 'bigint', unsigned: true })
-    tk2_cuenta_id!: string;
+    @Column({ type: 'bigint', unsigned: true, nullable: true })
+    tk2_cuenta_id!: string | null;
 
     @Column({ type: 'varchar', length: 120 })
     nombre!: string;

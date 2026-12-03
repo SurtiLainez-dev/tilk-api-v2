@@ -25,6 +25,8 @@ export class Tk2CtCuentas {
     permite_movimiento!: number;
     @Column({ type: 'tinyint', default: 1 })
     activa!: number;
+    @Column({ type: 'enum', enum: ['AGRUPADORA', 'RETIRADA'], nullable: true })
+    rol_catalogo_gastos!: 'AGRUPADORA' | 'RETIRADA' | null;
     @Column({ type: 'bigint', unsigned: true })
     created_by!: string;
     @Column({ type: 'bigint', unsigned: true, nullable: true })

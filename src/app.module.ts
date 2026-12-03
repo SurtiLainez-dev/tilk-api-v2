@@ -29,6 +29,7 @@ import {NotasCreditoClientesModule} from "./modules/notas-credito-clientes/notas
 import { VentasModule } from './modules/ventas/ventas.module.js';
 import { WhatsappModule } from './modules/whatsapp/whatsapp.module.js';
 import { DireccionesModule } from './modules/direcciones/direcciones.module.js';
+import { TraspasosModule } from './modules/traspasos/traspasos.module.js';
 
 @Module({
   imports: [
@@ -63,6 +64,7 @@ import { DireccionesModule } from './modules/direcciones/direcciones.module.js';
     VentasModule,
     ContabilidadModule,
     DireccionesModule,
+    TraspasosModule,
   ],
 
   controllers: [

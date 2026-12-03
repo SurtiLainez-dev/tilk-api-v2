@@ -25,6 +25,8 @@ import {
 } from './carritos-regalias.service.js';
 import { AgregarArticuloCarritoDto } from './dto/gregar-articulo-carrito.dto.js';
 import { GuardarCarritoContadoDto } from './dto/guardar-carrito-contado.dto.js';
+import { CarritosUnidadesService } from './carritos-unidades.service.js';
+import { PermisosService } from '../../../common/permisos/permisos.service.js';
 
 interface SolicitudAutenticada {
     user?: {
@@ -40,7 +42,16 @@ export class CarritosController {
         private readonly articulos: CarritosArticulosService,
         private readonly guardarService: CarritosGuardarService,
         private readonly regaliasService: CarritosRegaliasService,
+        private readonly unidades: CarritosUnidadesService,
+        private readonly permisos: PermisosService,
     ) {}
+
+    @Post(':slug/articulos/:linea/separar-unidades')
+    async separarUnidades(@Param('slug') slug: string, @Param('linea') linea: string, @Req() request: SolicitudAutenticada) {
+        if (!request.user?.id) throw new UnauthorizedException('Usuario no autenticado.');
+        await this.permisos.verificarAccesoModulo(request.user.id, 'tilk');
+        return this.unidades.separar(slug, linea);
+    }
 
     private async obtenerContexto(
         request: SolicitudAutenticada,

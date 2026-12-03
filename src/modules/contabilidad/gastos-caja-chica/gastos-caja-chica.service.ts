@@ -72,7 +72,7 @@ export class GastosCajaChicaService {
             `SELECT CAST(c.id AS CHAR) cuenta, t.nombre FROM tk2_ct_tipos_gastos t
              JOIN tk2_ct_cuentas c ON c.id = t.tk2_cuenta_id AND c.empresa_id = t.empresa_id
              WHERE t.empresa_id = ? AND t.sucursal_id = ? AND t.id = ?
-               AND c.activa = 1 AND c.permite_movimiento = 1 AND c.clase = 'GASTO'`, [ctx.empresa, ctx.sucursal, id],
+               AND c.rol_catalogo_gastos IS NULL AND c.activa = 1 AND c.permite_movimiento = 1 AND c.clase = 'GASTO'`, [ctx.empresa, ctx.sucursal, id],
         );
         if (!tipo) throw new BadRequestException('El tipo de gasto no está disponible para esta sucursal.');
         return tipo;
@@ -97,7 +97,7 @@ export class GastosCajaChicaService {
             this.db.query(
                 `SELECT CAST(t.id AS CHAR) id, t.nombre FROM tk2_ct_tipos_gastos t
                  JOIN tk2_ct_cuentas c ON c.id = t.tk2_cuenta_id AND c.empresa_id = t.empresa_id
-                 WHERE t.empresa_id = ? AND t.sucursal_id = ? AND c.activa = 1
+                 WHERE t.empresa_id = ? AND t.sucursal_id = ? AND c.activa = 1 AND c.rol_catalogo_gastos IS NULL
                    AND c.permite_movimiento = 1 AND c.clase = 'GASTO' ORDER BY t.nombre`, [ctx.empresa, ctx.sucursal],
             ),
         ]);
