@@ -184,3 +184,41 @@ Nuxt consume las rutas de `/api/web` mediante el puerto 3100 publicado en
 La aplicación utiliza la configuración existente de DigitalOcean Spaces. Las
 evidencias quedan privadas y se guardan en `ficha_garantia_archivos` al enviar
 la ficha. Los QR de recibos impresos conservan la ruta `/surti/qr/:token`.
+
+## Inscripción de navegadores por enlace
+
+1. En una base de pruebas, ejecuta `src/database/sql/inscripcion-navegadores.sql`.
+2. En NestJS, configura `TILK_BROWSER_ORIGINS` con los orígenes exactos de
+   Nuxt separados por comas, sin barra final. El dominio de acceso debe usar
+   HTTPS de confianza. Para desarrollo en la misma computadora,
+   `http://localhost:3000` también funciona.
+3. En Nuxt, configura `NUXT_TILK_APP_ORIGIN` con ese mismo origen,
+   `NUXT_PUBLIC_API2_BASE` con la URL de NestJS que usa el navegador
+   y `NUXT_PUBLIC_TILK_BROWSER_ENROLLMENT=true`. El usuario 2 abre
+   **Administración → Dispositivos → detalle → Inscripción**. Elige una cuenta con acceso permitido en ese equipo y usa **Generar enlace** y **Copiar
+   enlace**. El enlace existente se puede pegar si el portapapeles automático
+   está bloqueado. El enlace vence a los 15 minutos y se acepta una sola vez.
+4. El usuario abre el enlace en el navegador que usará, inicia sesión en el
+   formulario de inscripción y solicita acceso. La clave privada de Web Crypto
+   se guarda en IndexedDB como no exportable. El administrador pulsa
+   **Recargar** y **Autorizar** en ese equipo. En otro navegador, origen o
+   perfil nuevo se necesita una inscripción nueva.
+5. Antes de exigir la inscripción, registra y aprueba primero el navegador
+   del usuario 2. Configura `TILK_BROWSER_PROOF_SECRET` en NestJS y
+   `NUXT_TILK_BROWSER_PROOF_SECRET` en Nuxt con el mismo secreto aleatorio de
+   al menos 32 caracteres. En Nuxt, configura `NUXT_TILK_BROWSER_PROOF_API_BASE`
+   con la URL interna de NestJS incluyendo el prefijo /api.
+6. Para exigir la prueba, activa `TILK_BROWSER_ACCESS_REQUIRED=true` en NestJS
+   y `NUXT_PUBLIC_TILK_BROWSER_ACCESS_REQUIRED=true` en Nuxt durante el mismo
+   despliegue. Reinicia los servicios. Inicia sesión de nuevo en el navegador
+   aprobado. Comprueba el rechazo en un navegador sin registrar y después de
+   revocar una inscripción. Cerrar sesión o cambiar de navegador exige iniciar
+   sesión de nuevo. Las sesiones anteriores al despliegue deben renovarse
+   mediante un nuevo inicio de sesión.
+
+El control cubre el login y la renovación de Nuxt y las rutas autenticadas de
+NestJS. Los endpoints directos de Laravel conservan su propia autenticación.
+Antes de exigir este control a todo el ERP, deben restringirse los accesos
+directos a Laravel y migrarse o protegerse sus consumidores. La prueba de
+navegador demuestra posesión de la clave creada en ese perfil y requiere
+aprobación administrativa. No certifica la propiedad física del equipo.

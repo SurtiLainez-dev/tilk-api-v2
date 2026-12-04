@@ -1,4 +1,4 @@
-﻿import { NestFactory } from '@nestjs/core';
+import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import helmet from 'helmet';
@@ -36,6 +36,7 @@ async function bootstrap() {
 
   app.enableCors({
     origin: [
+      ...(process.env.TILK_BROWSER_ORIGINS ?? '').split(',').map(origin => origin.trim()).filter(Boolean),
       'http://localhost:3000',
       'http://127.0.0.1:3000',
       'http://127.0.0.1:3100',
@@ -51,6 +52,8 @@ async function bootstrap() {
       'X-Tilk-Client',
       'X-Frontend-Path',
       'X-Caja-Token',
+      'X-Tilk-Enrollment-Origin',
+      'X-Tilk-Browser-Proof',
     ],
     credentials: true,
   });
