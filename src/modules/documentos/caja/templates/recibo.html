@@ -92,65 +92,78 @@
             font-weight: bold;
         }
 
-        .seccion-titulo {
-            font-size: 12px;
-            font-weight: bold;
-            margin-bottom: 7px;
+        .detalle-pago,
+        .letras {
+            --fondo-cuadricula: #ededed;
+            --linea-cuadricula: #aaa;
+        }
+
+        .detalle-pago {
+            border-bottom: 1px solid #555;
         }
 
         .fila {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            gap: 8px;
-            margin: 5px 0;
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 34%;
+            break-inside: avoid;
         }
 
-        .fila span:first-child {
-            flex: 1;
-            min-width: 0;
+        .fila > span {
+            padding: 2px 6px;
         }
 
-        .fila span:last-child {
-            flex-shrink: 0;
-            text-align: right;
-            white-space: nowrap;
+        .fila > span:first-child {
+            padding-left: 0;
         }
 
-        .movimiento {
-            font-size: 11px;
-            margin: 7px 0;
+        .detalle-encabezado {
+            font-size: 12px;
+            font-weight: bold;
         }
 
-        .total {
-            font-size: 16px;
-            font-weight: 800;
-            margin: 9px 0;
+        .detalle-pago .fila:not(.detalle-encabezado) > span:last-child {
+            background-color: var(--fondo-cuadricula);
+            background-image: repeating-linear-gradient(to right,
+                transparent 0 calc(33.333% - 1px), var(--linea-cuadricula) calc(33.333% - 1px) 33.333%);
+            background-size: 48% 100%;
+            background-position: right;
+            background-repeat: no-repeat;
+            border-bottom: 1px solid var(--linea-cuadricula);
+            font-variant-numeric: tabular-nums;
         }
 
-        .desglose {
-            font-size: 10px;
+        .grupo-totales {
+            border-top: 1px solid #555;
+            font-weight: bold;
+            break-inside: avoid;
         }
 
-        .saldo {
-            font-size: 11px;
+        .grupo-totales .fila > span:last-child {
+            font-weight: normal;
         }
 
         .letras {
             text-align: center;
-            margin: 12px 0;
+            margin: 7px 0 12px;
+            background-color: var(--fondo-cuadricula);
+            break-inside: avoid;
         }
 
         .letras-titulo {
-            font-size: 12px;
+            padding: 3px 6px;
+            font-size: 13px;
             font-weight: bold;
         }
 
         .letras-contenido {
-            font-size: 11px;
-            margin-top: 5px;
+            padding: 5px 6px;
             text-transform: uppercase;
-            overflow-wrap: anywhere;
+            background-image:
+                linear-gradient(to bottom, transparent calc(50% - 0.5px),
+                    var(--linea-cuadricula) calc(50% - 0.5px) calc(50% + 0.5px),
+                    transparent calc(50% + 0.5px)),
+                repeating-linear-gradient(to right, transparent 0 calc(20% - 1px),
+                    var(--linea-cuadricula) calc(20% - 1px) 20%);
         }
 
         .qr {
@@ -320,46 +333,40 @@
 
 <!-- DETALLE DEL PAGO -->
 
-<div class="seccion-titulo">
-    DETALLE DEL PAGO
+<div class="detalle-pago">
+    <div class="fila detalle-encabezado">
+        <span>Detalle del Pago</span>
+        <span>Total</span>
+    </div>
+
+    {{MOVIMIENTOS}}
+
+    <div class="grupo-totales">
+        <div class="fila">
+            <span>Mora Abonada Hoy:</span>
+            <span>L {{TOTAL_MORA}}</span>
+        </div>
+        <div class="fila">
+            <span>Capital Abonado Hoy:</span>
+            <span>L {{TOTAL_CAPITAL}}</span>
+        </div>
+    </div>
+
+    <div class="grupo-totales">
+        <div class="fila">
+            <span>Saldo Anterior de la Cuenta:</span>
+            <span>L {{SALDO_ANTERIOR}}</span>
+        </div>
+        <div class="fila">
+            <span>Total Abonado Hoy:</span>
+            <span>L {{TOTAL}}</span>
+        </div>
+        <div class="fila">
+            <span>Saldo Actual de la Cuenta:</span>
+            <span>L {{SALDO_NUEVO}}</span>
+        </div>
+    </div>
 </div>
-
-{{MOVIMIENTOS}}
-
-<div class="separador"></div>
-
-<!-- TOTAL PAGADO -->
-
-<div class="fila total">
-    <span>TOTAL PAGADO</span>
-    <span>L {{TOTAL}}</span>
-</div>
-
-<div class="fila desglose">
-    <span>Capital abonado</span>
-    <span>L {{TOTAL_CAPITAL}}</span>
-</div>
-
-<div class="fila desglose">
-    <span>Mora abonada</span>
-    <span>L {{TOTAL_MORA}}</span>
-</div>
-
-<div class="separador"></div>
-
-<!-- SALDOS -->
-
-<div class="fila saldo">
-    <span>Saldo anterior</span>
-    <span>L {{SALDO_ANTERIOR}}</span>
-</div>
-
-<div class="fila saldo">
-    <span>Nuevo saldo</span>
-    <span>L {{SALDO_NUEVO}}</span>
-</div>
-
-<div class="separador"></div>
 
 <!-- CANTIDAD EN LETRAS -->
 
