@@ -186,7 +186,7 @@ export class PoliticasGarantiaService {
     async venta(referencia: string, porFicha = false) {
         const ref = texto(referencia, 255);
         const filtro = porFicha
-            ? 'JOIN ficha_garantias fg ON fg.venta_id=v.id AND fg.articulo_id=fc.articulo_id'
+            ? 'JOIN ficha_garantias fg ON fg.venta_id=v.id AND fg.articulo_id=fc.remision_articulo_id'
             : '';
         const filas = await this.db.query(`
             SELECT CAST(fc.id AS CHAR) linea, v.cod venta, a.nombre_articulo articulo, fc.cantidad,

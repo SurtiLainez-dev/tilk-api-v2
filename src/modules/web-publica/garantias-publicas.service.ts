@@ -162,7 +162,8 @@ export class GarantiasPublicasService {
             const [existente] = await manager.query(`
                 SELECT fg.id, fg.comentario_cliente problema, v.cod cuenta, a.nombre_articulo articulo
                 FROM ficha_garantias fg JOIN ventas v ON v.id = fg.venta_id
-                JOIN articulos a ON a.id = fg.articulo_id
+                LEFT JOIN remision_articulos ra ON ra.id = fg.articulo_id
+                LEFT JOIN articulos a ON a.id = ra.articulo_id
                 WHERE fg.cod = ? AND v.cliente_id = ?
             `, [sesion.codigo, sesion.cliente]);
             if (existente) {
@@ -173,15 +174,20 @@ export class GarantiasPublicasService {
                 return { codigo: sesion.codigo, cuenta: existente.cuenta, articulo: existente.articulo, problema: existente.problema, archivos };
             }
             const [item] = await manager.query(`
-                SELECT v.cod cuenta, v.sucursal_id, a.id articuloId, a.nombre_articulo articulo
-                ${articulosDeVenta} WHERE v.cliente_id = ? AND v.id = ? AND fc.id = ?
+                SELECT v.cod cuenta, v.sucursal_id, ra.id remisionArticuloId, a.nombre_articulo articulo
+                ${articulosDeVenta}
+                LEFT JOIN remision_articulos ra ON ra.id = fc.remision_articulo_id AND ra.articulo_id = fc.articulo_id
+                WHERE v.cliente_id = ? AND v.id = ? AND fc.id = ?
             `, [sesion.cliente, cuenta, articulo]);
             if (!item) throw new BadRequestException('El artículo no pertenece a la cuenta seleccionada.');
+            if (!item.remisionArticuloId) {
+                throw new BadRequestException('El artículo no tiene una remisión asociada a la venta. Comunícate con servicio al cliente para registrar la garantía.');
+            }
 
             const ficha = await manager.query(`
                 INSERT INTO ficha_garantias (cod, origen, sucursal_id, venta_id, articulo_id, comentario_cliente, estado, created_at, updated_at)
                 VALUES (?, 'CLIENTE', ?, ?, ?, ?, 'Pendiente', NOW(), NOW())
-            `, [sesion.codigo, item.sucursal_id, cuenta, item.articuloId, problema.trim()]);
+            `, [sesion.codigo, item.sucursal_id, cuenta, item.remisionArticuloId, problema.trim()]);
             for (const archivo of evidencias) {
                 await manager.query(`
                     INSERT INTO ficha_garantia_archivos
