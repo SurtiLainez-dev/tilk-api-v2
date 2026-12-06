@@ -20,6 +20,12 @@ export class AuditoriaCierresController {
         return this.servicio.listar();
     }
 
+    @Get('revisados')
+    async revisados(@Req() request: AuthenticatedRequest, @Query('fecha') fecha: string) {
+        await this.autorizar(request);
+        return this.servicio.listarRevisados(fecha);
+    }
+
     @Get(':id')
     async detalle(@Req() request: AuthenticatedRequest, @Param('id') id: string) {
         await this.autorizar(request, id);

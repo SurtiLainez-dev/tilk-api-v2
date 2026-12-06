@@ -20,6 +20,9 @@ export class Tk2PreciosEntity {
   @Column({ name: 'costos_administrativos', type: 'decimal', precision: 12, scale: 2, default: 0.00 })
   costos_administrativos!: string;
 
+  @Column({ type: 'decimal', precision: 12, scale: 2, nullable: true })
+  gastos_administrativos_venta_contado!: string | null;
+
   @Column({ name: 'precio_gravado', type: 'decimal', precision: 12, scale: 2, default: 0.00 })
   precio_gravado!: string;
 

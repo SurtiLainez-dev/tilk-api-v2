@@ -68,6 +68,12 @@ export class DepositosClientesController {
         return this.servicio.validar(id, banco, String(req.user.id));
     }
 
+    @Post('contabilidad/depositos-clientes/:id/rechazar')
+    async rechazar(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Body('motivo') motivo: unknown) {
+        await this.permisos.verificarAccesoModulo(req.user.id, 'contabilidad');
+        return this.servicio.rechazar(id, motivo, String(req.user.id));
+    }
+
     @Post('contabilidad/depositos-clientes/:id/notas')
     async nota(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Body() body: Record<string, unknown>) {
         await this.permisos.verificarAccesoModulo(req.user.id, 'contabilidad');

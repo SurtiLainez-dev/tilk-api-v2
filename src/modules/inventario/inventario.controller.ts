@@ -1,6 +1,8 @@
 
 import {
     Controller,
+    Body,
+    Post,
     Get,
     Headers,
     Param,
@@ -12,6 +14,9 @@ import {
 import { DataSource } from 'typeorm';
 import { InventarioStockService } from './inventario-stock.service.js';
 import { CajaVentaContadoService } from '../caja/venta-contado/caja-venta-contado.service.js';
+import { PermisosService } from '../../common/permisos/permisos.service.js';
+import { ConfiguracionPreciosService } from './precios/configuracion-precios.service.js';
+import type { AuthenticatedRequest } from '../../auth/guards/passport-auth.guard.js';
 
 interface SolicitudAutenticada {
     user?: { id?: string | number };
@@ -23,7 +28,21 @@ export class InventarioController {
         private readonly stockService: InventarioStockService,
         private readonly cajaVentaContado: CajaVentaContadoService,
         private readonly dataSource: DataSource,
+        private readonly configuracionPrecios: ConfiguracionPreciosService,
+        private readonly permisos: PermisosService,
     ) {}
+
+    @Get('configuracion-precios/:codigo')
+    async consultarConfiguracion(@Param('codigo') codigo: string, @Req() request: AuthenticatedRequest) {
+        await this.permisos.verificarAccesoModulo(request.user.id, 'contabilidad');
+        return this.configuracionPrecios.consultar(codigo);
+    }
+
+    @Post('configuracion-precios/:codigo')
+    async guardarConfiguracion(@Param('codigo') codigo: string, @Body() body: Record<string, unknown>, @Req() request: AuthenticatedRequest) {
+        await this.permisos.verificarAccesoModulo(request.user.id, 'contabilidad');
+        return this.configuracionPrecios.guardar(codigo, body, String(request.user.id));
+    }
 
     @Get('stock')
     async obtenerStock(

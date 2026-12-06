@@ -41,12 +41,8 @@ interface ReciboRow {
 interface MovimientoRow {
     tipo: number;
     detalle: string | null;
-    total_capital: number | null;
-    total_interes: number | null;
-    total_mora: number | null;
     total: number | null;
     cuota_detalle: string | null;
-    cuota_fecha_pago: string | null;
 }
 
 type FilaDinamica = Record<string, unknown>;
@@ -343,26 +339,22 @@ export class DocumentosService {
 
             const movimientos = await this.dataSource.query(
                 `
-                    SELECT
-                        cr.tipo,
-                        cr.detalle,
-                        cr.total_capital,
-                        cr.total_interes,
-                        cr.total_mora,
-                        cr.total,
-                        pc.detalle AS cuota_detalle,
-                        pc.fecha_pago AS cuota_fecha_pago
+                    SELECT tipo, detalle, total, cuota_detalle
+                    FROM (
+                        SELECT cr.tipo, cr.detalle, cr.total, pc.detalle AS cuota_detalle, cr.id AS orden
+                        FROM cuerpo_recibos cr
+                        LEFT JOIN pagos_contratos pc ON pc.id = cr.pagos_contrato_id
+                        WHERE cr.recibo_id = ?
 
-                    FROM cuerpo_recibos cr
+                        UNION ALL
 
-                             LEFT JOIN pagos_contratos pc
-                                       ON pc.id = cr.pagos_contrato_id
-
-                    WHERE cr.recibo_id = ?
-
-                    ORDER BY cr.id ASC
+                        SELECT 0, cpe.detalle, cpe.total, NULL, cpe.id
+                        FROM cuerpo_pagos_extras cpe
+                        WHERE cpe.recibo_id = ?
+                    ) AS detalle_recibo
+                    ORDER BY tipo = 0, orden
                 `,
-                [recibo.id],
+                [recibo.id, recibo.id],
             ) as MovimientoRow[];
 
             // ========================================
@@ -374,6 +366,13 @@ export class DocumentosService {
             let totalMovimientos = 0;
 
             const movimientosPdf: DatosReciboPdf['movimientos'] = [];
+            const esDxc = movimientos.some(movimiento => Number(movimiento.tipo) === 0);
+            const [formaDxc] = esDxc ? await this.dataSource.query(`
+                SELECT fp.nombre FROM historial_cajas hc
+                INNER JOIN forma_pagos fp ON fp.id = hc.forma_pago_id
+                WHERE hc.recibo_id = ? AND hc.tipo_documento = 2 AND hc.tipo = 0
+                ORDER BY hc.id LIMIT 1
+            `, [recibo.id]) : [];
 
             for (const movimiento of movimientos) {
                 const tipo = Number(movimiento.tipo);
@@ -423,8 +422,7 @@ export class DocumentosService {
                 this.numero(recibo.total),
             );
 
-            // El total registrado en recibos debe
-            // coincidir con la suma de cuerpo_recibos.
+            // El total del recibo debe coincidir con sus movimientos.
             if (
                 Math.round(totalMovimientos * 100) !==
                 Math.round(totalRecibo * 100)
@@ -520,6 +518,8 @@ export class DocumentosService {
                     : '');
 
             const datosPdf: DatosReciboPdf = {
+                es_dxc: esDxc,
+                forma_pago: formaDxc?.nombre,
                 empresa: 'SURTIDORA LAÍNEZ',
 
                 sucursal: this.texto(

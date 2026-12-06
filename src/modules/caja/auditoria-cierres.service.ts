@@ -36,14 +36,31 @@ export class AuditoriaCierresService {
     ) {}
 
     async listar() {
+        return this.listarCierres(
+            'cc.fecha > ? AND COALESCE(cc.revisado, 0) <> 1', fechaCorteAuditoria,
+        );
+    }
+
+    async listarRevisados(fecha: string) {
+        if (typeof fecha !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(fecha)) {
+            throw new BadRequestException('Indica una fecha válida.');
+        }
+        const dia = new Date(fecha + 'T00:00:00Z');
+        if (!Number.isFinite(dia.getTime()) || dia.toISOString().slice(0, 10) !== fecha) {
+            throw new BadRequestException('Indica una fecha válida.');
+        }
+        return this.listarCierres('cc.fecha = ? AND cc.revisado = 1', fecha);
+    }
+
+    private async listarCierres(filtro: string, fecha: string) {
         const registros = await this.db.query(`
             SELECT CAST(cc.id AS CHAR) AS id, DATE_FORMAT(cc.fecha, '%Y-%m-%d') AS fecha,
                    c.codigo AS caja_codigo, c.num_caja, COALESCE(su.nombre, sc.nombre) AS sucursal,
                    u.usuario, cc.total, cc.ingreso, cc.egreso, cc.total_acumulado_h, cc.total_acumulado
             ${tablasCierre}
-            WHERE cc.fecha > ? AND COALESCE(cc.revisado, 0) <> 1
+            WHERE ${filtro}
             ORDER BY cc.fecha DESC, cc.id DESC
-        `, [fechaCorteAuditoria]);
+        `, [fecha]);
         return registros.map((cierre: { total_acumulado: number | string | null }) => ({
             ...cierre, liquidado: Number(cierre.total_acumulado) === 0,
         }));
@@ -55,7 +72,7 @@ export class AuditoriaCierresService {
                    DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, revisado, file
             FROM cierre_cajas WHERE id = ? AND fecha > ? FOR UPDATE
         ` : `
-            SELECT ${columnasCierre} ${tablasCierre} WHERE cc.id = ? AND cc.fecha > ?
+            SELECT ${columnasCierre} ${tablasCierre} WHERE cc.id = ? AND (cc.fecha > ? OR cc.revisado = 1)
         `, [id, fechaCorteAuditoria]);
         if (!cierre) throw new NotFoundException('No se encontró el cierre.');
         if (bloquear && Number(cierre.revisado) === 1) {
@@ -77,11 +94,19 @@ export class AuditoriaCierresService {
                 hc.tipo, hc.tipo_documento, hc.total, hc.referencia, hc.historial, hc.created_at,
                 hc.revision_auditoria, fp.nombre AS forma_pago,
                 r.codigo AS recibo_codigo, r.referencia AS recibo_referencia,
-                fv.contador AS factura_contador, fv.file AS factura_file
+                fv.contador AS factura_contador, fv.file AS factura_file,
+                COALESCE(fv.total, r.total) AS total_documento, r.saldo_actual_venta, r.saldo_nuevo,
+                r.total_capital, r.total_interes, r.total_mora,
+                v.tipo_venta, TRIM(CONCAT_WS(' ', cl.nombres, cl.apellidos)) AS cliente,
+                COALESCE(ur.usuario, uf.usuario) AS usuario_documento
             FROM historial_cajas hc
             LEFT JOIN forma_pagos fp ON fp.id = hc.forma_pago_id
             LEFT JOIN recibos r ON r.id = hc.recibo_id
             LEFT JOIN factura_ventas fv ON fv.id = hc.factura_id
+            LEFT JOIN ventas v ON v.id = COALESCE(fv.venta_id, r.venta_id)
+            LEFT JOIN clientes cl ON cl.id = v.cliente_id
+            LEFT JOIN users ur ON ur.id = r.user_id
+            LEFT JOIN users uf ON uf.id = fv.user_id
             WHERE hc.cajas_id = ? AND (
                 hc.fecha = ? OR (hc.fecha > ? AND hc.tipo_documento = 4 AND hc.tipo = 1
                     AND hc.total = 0 AND hc.referencia LIKE ?)
@@ -103,6 +128,7 @@ export class AuditoriaCierresService {
                 fecha: registro.fecha,
                 tipo_documento: Number(registro.tipo_documento),
                 egreso,
+                obligatorio: egreso || Number(registro.tipo_documento) === 1,
                 deposito_historico: deposito?.tipo === 'DEPOSITO_HISTORICO',
                 monto: deposito?.monto ?? registro.total,
                 forma_pago: registro.forma_pago,
@@ -110,6 +136,15 @@ export class AuditoriaCierresService {
                 observacion: deposito?.observacion ?? null,
                 recibo: registro.recibo_codigo,
                 factura: registro.factura_contador,
+                total_documento: registro.total_documento,
+                saldo_anterior: registro.saldo_actual_venta,
+                saldo_nuevo: registro.saldo_nuevo,
+                capital: registro.total_capital,
+                interes: registro.total_interes,
+                mora: registro.total_mora,
+                cliente: registro.cliente || null,
+                usuario: registro.usuario_documento,
+                tipo_venta: registro.tipo_venta == null ? null : Number(registro.tipo_venta) === 1 ? 'Contado' : 'Crédito',
                 referencia_revision: revision?.cierre_id === cierre.id ? revision.referencia : null,
                 archivo,
                 facturaArchivo,
@@ -189,8 +224,8 @@ export class AuditoriaCierresService {
     async finalizar(id: string, auditor: string, texto: string) {
         return this.db.transaction(async manager => {
             const cierre = await this.obtenerCierre(manager, id, true);
-            if ((await this.movimientos(manager, cierre)).some(item => !item.referencia_revision)) {
-                throw new ConflictException('Guarda la revisión de todos los movimientos antes de finalizar.');
+            if ((await this.movimientos(manager, cierre)).some(item => item.obligatorio && !item.referencia_revision)) {
+                throw new ConflictException('Guarda la revisión de los egresos y las facturas antes de finalizar.');
             }
             await this.insertarComentario(manager, id, auditor, texto, true);
             await manager.query(`

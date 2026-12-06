@@ -11,6 +11,9 @@ export class PagosExtrasVentas {
   @Column({ name: 'total', type: 'double', precision: 9, scale: 2 })
   total!: number;
 
+  @Column({ type: 'decimal', precision: 9, scale: 2, nullable: true })
+  total_inicial!: string | null;
+
   @Column({ name: 'descripcion', type: 'varchar', length: 150 })
   descripcion!: string;
 

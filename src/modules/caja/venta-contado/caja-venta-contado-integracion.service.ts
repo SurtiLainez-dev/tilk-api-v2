@@ -6,7 +6,8 @@ import { PagosContratosService } from '../../ventas/pagos_contratos/pagos-contra
 import { FacturasContadosService } from '../../ventas/facturas_contados/facturas-contados.service.js';
 import { OrdenEntregaVentasService } from '../../ventas/inventario/orden-entrega-ventas.service.js';
 import { RemisionVentaCreada } from '../../inventario/inventario-ventas.service.js';
-import { CodigoDirectriz } from '../postear_cuenta/postear-cuenta-directriz.service.js';
+import { CodigoDirectriz, PostearCuentaDirectrizService } from '../postear_cuenta/postear-cuenta-directriz.service.js';
+import { VerificarDocumentosQrService } from '../../auth-documentos/verificar-documentos-qr.service.js';
 import { PostearCuentaHistorialCajaService } from '../postear_cuenta/postear-cuenta-historial-caja.service.js';
 import { PostearCuentaMontoLetrasService } from '../postear_cuenta/postear-cuenta-monto-letras.service.js';
 import { fechaHonduras } from '../../../common/helpers/fecha.helper.js';
@@ -15,6 +16,7 @@ import {
     ContextoProcesarVentaContado,
     VentaContadoRegistrada,
     FacturaContadoRegistrada,
+    CargoAdministrativoMoto,
 } from './caja-venta-contado-procesar.service.js';
 
 import { VentaContadoValidada } from './caja-venta-contado-validacion.service.js';
@@ -30,6 +32,8 @@ export class CajaVentaContadoIntegracionService {
         private readonly historialCaja: PostearCuentaHistorialCajaService,
         private readonly montoLetras: PostearCuentaMontoLetrasService,
         private readonly ordenEntregaVentas: OrdenEntregaVentasService,
+        private readonly directriz: PostearCuentaDirectrizService,
+        private readonly verificarQr: VerificarDocumentosQrService,
     ) {}
 
     private async obtenerClienteId(manager: EntityManager, slug: string): Promise<string> {
@@ -291,6 +295,7 @@ export class CajaVentaContadoIntegracionService {
         contexto: ContextoProcesarVentaContado,
         _ventaRegistrada: VentaContadoRegistrada,
         facturaRegistrada: FacturaContadoRegistrada,
+        codigoReciboDxc: string | null,
     ): Promise<void> {
         this.logger.log(
             `[PAGO] Caja=${contexto.cajaId}, Factura=${facturaRegistrada.facturaId}, Total=${venta.total}, Forma=${venta.forma_pago_id}`,
@@ -305,8 +310,88 @@ export class CajaVentaContadoIntegracionService {
             total: venta.forma_pago_id === '12' ? '0.00' : venta.total,
             tipo: 0,
             tipo_documento: 1,
+            codigo_recibo_dxc_incluido: codigoReciboDxc,
             historial: venta.observacion || null,
         });
+    }
+
+    async registrarReciboDxc(
+        manager: EntityManager,
+        venta: VentaContadoValidada,
+        contexto: ContextoProcesarVentaContado,
+        ventaRegistrada: VentaContadoRegistrada,
+        cargos: CargoAdministrativoMoto[],
+    ): Promise<string> {
+        const descripcion = 'Trámite de compra de motocicleta de contado';
+        const { fecha, hora, created_at, updated_at } = fechaHonduras();
+        const total = cargos.reduce((suma, cargo) => suma + cargo.centavos, 0) / 100;
+        const numeracion = await this.directriz.prepararCodigo(manager, contexto.sucursalId, 1);
+        const { codigo } = numeracion;
+        const existente = await manager.query('SELECT id FROM recibos WHERE codigo = ? LIMIT 1', [codigo]);
+        if (existente.length) throw new InternalServerErrorException('El código del recibo DXC ya existe.');
+
+        const recibo = await manager.query(`
+            INSERT INTO recibos (
+                venta_id, codigo, fecha, hora, observacion, total, user_id, pago,
+                sucursal_id, caja_id, saldo_actual_venta, saldo_nuevo, file,
+                total_capital, total_interes, total_mora, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '1', 0, 0, 0, ?, ?)
+        `, [
+            ventaRegistrada.ventaId, codigo, fecha, hora, descripcion, total,
+            contexto.userId, this.montoLetras.convertir(total), contexto.sucursalId,
+            contexto.cajaId, total, created_at, updated_at,
+        ]);
+        if (!recibo.insertId) throw new InternalServerErrorException('No se pudo crear el recibo DXC.');
+        const reciboId = String(recibo.insertId);
+
+        for (const cargo of cargos) {
+            const [moto] = await manager.query(
+                'SELECT motor, chasis FROM motocicletas WHERE remision_articulo_id = ?',
+                [cargo.remisionId],
+            );
+            if (!moto?.motor || !moto?.chasis) {
+                throw new BadRequestException('La motocicleta debe tener motor y chasis registrados para emitir el recibo DXC.');
+            }
+            const observacion = `Motocicleta motor: ${moto.motor}, chasis: ${moto.chasis}`;
+            const monto = (cargo.centavos / 100).toFixed(2);
+            const pago = await manager.query(`
+                INSERT INTO pagos_extras_ventas
+                    (venta_id, total, total_inicial, descripcion, observacion, estado, fecha_pago, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
+            `, [ventaRegistrada.ventaId, monto, monto, descripcion, observacion, fecha, created_at, updated_at]);
+            if (!pago.insertId) throw new InternalServerErrorException('No se pudo registrar el cargo DXC.');
+
+            await manager.query(`
+                INSERT INTO cuerpo_pagos_extras
+                    (recibo_id, pagos_extras_venta_id, detalle, total, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+            `, [reciboId, String(pago.insertId), observacion, monto, created_at, updated_at]);
+            await manager.query(
+                'UPDATE pagos_extras_ventas SET total = 0, estado = 2, updated_at = ? WHERE id = ?',
+                [updated_at, String(pago.insertId)],
+            );
+        }
+
+        await this.historialCaja.registrar(manager, {
+            caja_id: contexto.cajaId,
+            forma_pago_id: venta.forma_pago_id,
+            recibo_id: reciboId,
+            referencia: codigo,
+            total: '0.00',
+            tipo: 0,
+            tipo_documento: 2,
+            historial: descripcion,
+            recibo_dxc_incluido_en_factura: true,
+        });
+        await this.directriz.actualizarContador(manager, numeracion);
+        await this.verificarQr.registrar(manager, {
+            url_verificacion: `cajas/recibos/usuario=SURTI-CREDITOS/recibo=${codigo}/`,
+            referencia: codigo,
+            detalle: `RECIBO DXC DE LA VENTA ${ventaRegistrada.codigoVenta} POR L. ${total.toFixed(2)}`,
+            tipo: 'RECIBO_POSTEO',
+            autor: contexto.userId,
+        });
+        return codigo;
     }
 
     async actualizarMotocicletas(

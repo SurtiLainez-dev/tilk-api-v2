@@ -16,6 +16,7 @@ import { PreciosModule } from './precios/precios.module.js';
 import { PermisosModule } from '../../common/permisos/permisos.module.js';
 import { SeriesFacturacionController } from './series-facturacion.controller.js';
 import { SeriesFacturacionService } from './series-facturacion.service.js';
+import { ConfiguracionPreciosService } from './precios/configuracion-precios.service.js';
 
 @Module({
     imports: [
@@ -33,6 +34,7 @@ import { SeriesFacturacionService } from './series-facturacion.service.js';
         InventarioService,
         InventarioStockService,
         SeriesFacturacionService,
+        ConfiguracionPreciosService,
     ],
 
     exports: [

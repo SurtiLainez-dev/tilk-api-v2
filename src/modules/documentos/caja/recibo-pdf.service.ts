@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { fechaHonduras } from '../../../common/helpers/fecha.helper.js';
 
 export interface DatosReciboPdf {
+    es_dxc?: boolean;
+    forma_pago?: string;
     qr_token: string;
     codigo: string;
     empresa: string;
@@ -160,6 +162,13 @@ export class ReciboPdfService {
                 SUCURSAL_EMAIL: this.escaparHtml(datos.sucursal_email),
 
                 CODIGO: this.escaparHtml(datos.codigo),
+                TITULO_RECIBO: datos.es_dxc ? 'RECIBO DXC' : 'RECIBO',
+                FORMA_PAGO_DXC: datos.forma_pago
+                    ? `<div class="dato">FORMA DE PAGO: ${this.escaparHtml(datos.forma_pago)}</div>`
+                    : '',
+                OCULTAR_DESGLOSE: datos.es_dxc && !datos.total_capital && !datos.total_mora
+                    ? 'display:none'
+                    : '',
 
                 REFERENCIA: this.escaparHtml(datos.referencia),
 

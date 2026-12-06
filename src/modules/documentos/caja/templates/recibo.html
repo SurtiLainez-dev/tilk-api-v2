@@ -262,7 +262,7 @@
     </div>
 
     <div class="titulo-recibo">
-        RECIBO
+        {{TITULO_RECIBO}}
     </div>
 
     <div class="codigo-recibo">
@@ -340,8 +340,9 @@
     </div>
 
     {{MOVIMIENTOS}}
+    {{FORMA_PAGO_DXC}}
 
-    <div class="grupo-totales">
+    <div class="grupo-totales" style="{{OCULTAR_DESGLOSE}}">
         <div class="fila">
             <span>Mora Abonada Hoy:</span>
             <span>L {{TOTAL_MORA}}</span>

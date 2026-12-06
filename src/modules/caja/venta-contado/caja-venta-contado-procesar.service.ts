@@ -80,7 +80,16 @@ export interface IntegracionVentaContado {
         contexto: ContextoProcesarVentaContado,
         ventaRegistrada: VentaContadoRegistrada,
         facturaRegistrada: FacturaContadoRegistrada,
+        codigoReciboDxc: string | null,
     ): Promise<void>;
+
+    registrarReciboDxc(
+        manager: EntityManager,
+        venta: VentaContadoValidada,
+        contexto: ContextoProcesarVentaContado,
+        ventaRegistrada: VentaContadoRegistrada,
+        cargos: CargoAdministrativoMoto[],
+    ): Promise<string>;
 
     actualizarMotocicletas(
         manager: EntityManager,
@@ -95,6 +104,7 @@ export interface ResultadoProcesarVentaContado {
     data: {
         codigo_venta: string;
         codigo_factura: string;
+        codigo_recibo_dxc: string | null;
         total: string;
         cantidad_articulos: number;
         cantidad_remisiones: number;
@@ -114,10 +124,17 @@ interface LineaCarritoFacturacion {
     nombre_articulo: string;
     cantidad: string | number;
     precio_final: string | number;
+    gastos_administrativos_venta_contado: string | number | null;
+    descuento_monto: string | number;
     total: string | number;
     tipo_linea: string | null;
     remision_articulo_id: string | number | null;
     is_motocicleta: string | number;
+}
+
+export interface CargoAdministrativoMoto {
+    remisionId: string;
+    centavos: number;
 }
 
 interface RemisionCarrito {
@@ -167,6 +184,7 @@ export class CajaVentaContadoProcesarService {
             'registrarDetalles',
             'crearOrdenEntrega',
             'registrarPago',
+            'registrarReciboDxc',
             'actualizarMotocicletas',
         ];
 
@@ -243,6 +261,8 @@ export class CajaVentaContadoProcesarService {
                     ccc.articulo_id,
                     ccc.cantidad,
                     ccc.precio_final,
+                    p.gastos_administrativos_venta_contado,
+                    ccc.descuento_monto,
                     ccc.total,
                     ccc.tipo_linea,
                     ccc.remision_articulo_id,
@@ -251,6 +271,9 @@ export class CajaVentaContadoProcesarService {
                 FROM cuerpo_carrito_compras ccc
                          INNER JOIN articulos a
                                     ON a.id = ccc.articulo_id
+                         LEFT JOIN tk2_precios p
+                                   ON p.id = ccc.tk2_precio_id
+                                  AND p.articulo_id = ccc.articulo_id
                 WHERE ccc.carrito_compra_id = ?
                   AND ccc.estado = 1
                 ORDER BY ccc.id ASC
@@ -360,8 +383,9 @@ export class CajaVentaContadoProcesarService {
         contexto: ContextoProcesarVentaContado,
         carritoId: string,
         series: SolicitudVentaContadoValidada['series'],
-    ): Promise<ArticuloVentaContadoDto[]> {
-        const resultado: ArticuloVentaContadoDto[] = [];
+        preciosFacturables: string[],
+    ): Promise<Array<ArticuloVentaContadoDto & { precioFacturable: string }>> {
+        const resultado: Array<ArticuloVentaContadoDto & { precioFacturable: string }> = [];
         const seriesPorLinea = new Map<string, string[]>();
         for (const item of series) {
             const seriesLinea = seriesPorLinea.get(item.cuerpo_carrito_id) ?? [];
@@ -453,7 +477,8 @@ export class CajaVentaContadoProcesarService {
         }
 
         // Preparar las líneas en su orden original.
-        for (const linea of lineas) {
+        for (const [indice, linea] of lineas.entries()) {
+            const precioFacturable = preciosFacturables[indice];
             const articuloId = String(linea.articulo_id);
             const cantidad = Number(linea.cantidad);
             const precio = this.dinero(linea.precio_final);
@@ -479,6 +504,7 @@ export class CajaVentaContadoProcesarService {
                     articulo_id: articuloId,
                     cantidad: 1,
                     precio,
+                    precioFacturable,
                     total,
                     remision_articulo_id: String(remision.id),
                     serie_fabricante: remision.serie_fabricante,
@@ -526,6 +552,7 @@ export class CajaVentaContadoProcesarService {
                             articulo_id: articuloId,
                             cantidad: 1,
                             precio,
+                            precioFacturable,
                             total: precio,
                             remision_articulo_id: remisionId,
                             serie_fabricante: serie,
@@ -541,6 +568,7 @@ export class CajaVentaContadoProcesarService {
                         articulo_id: articuloId,
                         cantidad: cantidadStock,
                         precio,
+                        precioFacturable,
                         total: this.dinero(Number(precio) * cantidadStock),
                         remision_articulo_id: null,
                         serie_fabricante: null,
@@ -569,7 +597,7 @@ export class CajaVentaContadoProcesarService {
         contexto: ContextoProcesarVentaContado,
         carrito: CarritoFacturacion,
         aplicaciones: AplicacionNotaPreparada[],
-    ): Promise<VentaContadoValidada> {
+    ): Promise<{ venta: VentaContadoValidada; factura: VentaContadoValidada; cargos: CargoAdministrativoMoto[] }> {
         const lineas = await this.obtenerLineas(manager, carrito.id);
 
         const calculo = await this.impuestos.calcular(
@@ -602,12 +630,47 @@ export class CajaVentaContadoProcesarService {
             aplicaciones.push(...await this.notasCredito.preparar(manager, solicitud.cliente_slug, solicitud.notas_credito, this.dinero(total), solicitud.operacion_id));
         }
 
+        let costoCentavos = 0;
+        let impuestoFiscalCentavos = 0;
+        const cargos: CargoAdministrativoMoto[] = [];
+        const preciosFacturables = lineas.map((linea, indice) => {
+            const regalia = String(linea.tipo_linea ?? '').toUpperCase() === 'REGALIA';
+            const esMotoCobrada = !regalia && Number(linea.is_motocicleta) === 1;
+            const gastoConfigurado = esMotoCobrada
+                ? Math.round(Number(linea.gastos_administrativos_venta_contado ?? 1000) * 100)
+                : 0;
+            const descuento = Math.round(Number(linea.descuento_monto ?? 0) * 100);
+            if (esMotoCobrada && (Number(linea.cantidad) !== 1 || !linea.remision_articulo_id)) {
+                throw new BadRequestException('Cada motocicleta debe tener su propia línea y remisión para facturar.');
+            }
+            const costoUnitario = Math.max(0, gastoConfigurado - (esMotoCobrada ? descuento : 0));
+            const precioUnitario = Math.round(Number(linea.precio_final) * 100);
+            if (!Number.isSafeInteger(gastoConfigurado) || gastoConfigurado < 0 ||
+                !Number.isSafeInteger(costoUnitario) || costoUnitario > precioUnitario) {
+                throw new BadRequestException(`El costo administrativo de ${linea.nombre_articulo} supera el precio de contado o no es válido.`);
+            }
+            if (costoUnitario > 0 && linea.remision_articulo_id) {
+                cargos.push({ remisionId: String(linea.remision_articulo_id), centavos: costoUnitario });
+            }
+
+            const costoLinea = costoUnitario * Number(linea.cantidad);
+            costoCentavos += costoLinea;
+            const impuestoLinea = calculo.articulos[indice];
+            const tasa = impuestoLinea.impuesto_porcentaje;
+            const netoLinea = Math.round(Number(linea.total) * 100) - costoLinea;
+            impuestoFiscalCentavos += costoLinea === 0
+                ? Math.round(impuestoLinea.impuesto * 100)
+                : Math.round(netoLinea * tasa / (1 + tasa));
+            return this.dinero((precioUnitario - costoUnitario) / 100);
+        });
+
         const articulos = await this.prepararArticulos(
             manager,
             lineas,
             contexto,
             String(carrito.id),
             solicitud.series,
+            preciosFacturables,
         );
 
         const observacion = [
@@ -617,7 +680,7 @@ export class CajaVentaContadoProcesarService {
                 : '',
         ].filter(Boolean).join(' | ');
 
-        return this.validacion.validar({
+        const venta = this.validacion.validar({
             operacion_id: solicitud.operacion_id,
             cliente_slug: solicitud.cliente_slug,
             forma_pago_id: solicitud.forma_pago_id,
@@ -628,6 +691,26 @@ export class CajaVentaContadoProcesarService {
             monto_recibido: solicitud.monto_recibido,
             articulos,
         });
+
+        const totalFiscal = Math.round(total * 100) - costoCentavos;
+        if (totalFiscal <= 0) {
+            throw new BadRequestException('El importe facturable debe ser mayor que cero.');
+        }
+
+        const factura: VentaContadoValidada = {
+            ...venta,
+            total: this.dinero(totalFiscal / 100),
+            sub_total: this.dinero((totalFiscal - impuestoFiscalCentavos) / 100),
+            impuesto: this.dinero(impuestoFiscalCentavos / 100),
+            monto_recibido: venta.monto_recibido === null ? null
+                : this.dinero((Math.round(Number(venta.monto_recibido) * 100) - costoCentavos) / 100),
+            articulos: venta.articulos.map((articulo, indice) => {
+                const precio = articulos[indice].precioFacturable;
+                return { ...articulo, precio, total: this.dinero(Number(precio) * articulo.cantidad) };
+            }),
+        };
+
+        return { venta, factura, cargos };
     }
 
     // ==========================================
@@ -698,7 +781,7 @@ export class CajaVentaContadoProcesarService {
                     // ==========================================
 
                     const aplicaciones: AplicacionNotaPreparada[] = [];
-                    const venta = await this.prepararVenta(
+                    const { venta, factura, cargos } = await this.prepararVenta(
                         manager,
                         solicitud,
                         contexto,
@@ -757,7 +840,7 @@ export class CajaVentaContadoProcesarService {
 
                     const facturaRegistrada = await integracion.crearFactura(
                         manager,
-                        venta,
+                        factura,
                         contexto,
                         ventaRegistrada,
                         numeracion,
@@ -772,6 +855,7 @@ export class CajaVentaContadoProcesarService {
                     }
 
                     this.logger.log(`[FACTURA_OK] ${facturaRegistrada.codigoFactura}`);
+
 
                     // ==========================================
                     // 7. PROCESAR INVENTARIO
@@ -854,7 +938,7 @@ export class CajaVentaContadoProcesarService {
 
                     await integracion.registrarDetalles(
                         manager,
-                        venta,
+                        factura,
                         ventaRegistrada,
                         facturaRegistrada,
                         remisiones,
@@ -899,15 +983,21 @@ export class CajaVentaContadoProcesarService {
                         await this.notasCredito.aplicar(manager, aplicaciones, ventaRegistrada.ventaId, contexto.cajaId, contexto.userId, solicitud.operacion_id);
                     }
 
+                    const codigoReciboDxc = cargos.length
+                        ? await integracion.registrarReciboDxc(manager, venta, contexto, ventaRegistrada, cargos)
+                        : null;
+
                     await integracion.registrarPago(
                         manager,
                         venta,
                         contexto,
                         ventaRegistrada,
                         facturaRegistrada,
+                        codigoReciboDxc,
                     );
 
                     this.logger.log('[PAGO_CAJA_OK]');
+
 
                     // ==========================================
                     // 12. ACTUALIZAR CONTADOR
@@ -941,6 +1031,7 @@ export class CajaVentaContadoProcesarService {
                         data: {
                             codigo_venta: ventaRegistrada.codigoVenta,
                             codigo_factura: facturaRegistrada.codigoFactura,
+                            codigo_recibo_dxc: codigoReciboDxc,
                             total: venta.total,
                             cantidad_articulos: cantidadArticulos,
                             cantidad_remisiones: remisiones.length,

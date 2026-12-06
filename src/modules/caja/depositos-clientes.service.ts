@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { createHash, randomUUID } from 'node:crypto';
-import { DataSource } from 'typeorm';
+import { DataSource, QueryFailedError } from 'typeorm';
 import { fechaHonduras } from '../../common/helpers/fecha.helper.js';
 import { NotaCreditoClientes, NotaCreditoModalidad, NotaCreditoOrigen } from '../../database/entities/index.js';
 import { NotasCreditoContadoresService } from '../notas-credito-clientes/notas-credito-contadores.service.js';
@@ -10,12 +10,15 @@ import { SpacesService } from '../spaces/spaces.service.js';
 export const PREFIJO_DEPOSITOS = 'depositos-clientes/';
 const tipoNotaDeposito = '12';
 const tipoHistorialDeposito = 8;
+const columnaMotivo = 'd.motivo_rechazo';
 const columnas = `
     SELECT CAST(d.id AS CHAR) AS id, c.slug AS cliente_slug,
            TRIM(CONCAT_WS(' ', c.nombres, c.apellidos)) AS cliente,
            DATE_FORMAT(d.fecha_deposito, '%Y-%m-%d') AS fecha_deposito,
            DATE_FORMAT(d.fecha_revisado, '%Y-%m-%d') AS fecha_revisado,
-           d.monto, d.monto_actual, d.referencia, d.observacion, d.estado,
+           d.monto, d.monto_actual, d.referencia, d.observacion, d.estado, ${columnaMotivo},
+           DATE_FORMAT(d.created_at, '%Y-%m-%d %H:%i:%s') AS fecha_registro,
+           u.usuario AS usuario_registro, s.nombre AS sucursal_registro,
            CAST(d.banco_id AS CHAR) AS banco_id, b.descripcion AS cuenta,
            CAST(COALESCE(d.cliente_id, v.cliente_id) AS CHAR) AS cliente_id,
            d.file
@@ -23,6 +26,9 @@ const columnas = `
     LEFT JOIN ventas v ON v.id = d.venta_id
     LEFT JOIN clientes c ON c.id = COALESCE(d.cliente_id, v.cliente_id)
     LEFT JOIN cuenta_bancos b ON b.id = d.banco_id
+    LEFT JOIN users u ON u.id = d.user_id
+    LEFT JOIN cajas ca ON ca.id = d.caja_id
+    LEFT JOIN sucursals s ON s.id = ca.sucursal_id
 `;
 
 @Injectable()
@@ -34,6 +40,17 @@ export class DepositosClientesService {
         private readonly spaces: SpacesService,
         private readonly contadores: NotasCreditoContadoresService,
     ) {}
+
+    private async consultarDepositos(condicion: string, parametros: string[]) {
+        try {
+            return await this.db.query(columnas + condicion, parametros);
+        } catch (error) {
+            if (!(error instanceof QueryFailedError) ||
+                error.driverError.code !== 'ER_BAD_FIELD_ERROR' ||
+                !error.message.includes("'d.motivo_rechazo'")) throw error;
+            return this.db.query(columnas.replace(columnaMotivo, 'NULL AS motivo_rechazo') + condicion, parametros);
+        }
+    }
 
     private dinero(valor: unknown) {
         const texto = String(valor ?? '').trim();
@@ -118,9 +135,9 @@ export class DepositosClientesService {
 
     async listar(cliente?: string) {
         const hoy = fechaHonduras().fecha;
-        const filas = await this.db.query(columnas + (cliente
+        const filas = await this.consultarDepositos(cliente
             ? ' WHERE c.slug = ? ORDER BY d.fecha_deposito DESC, d.id DESC'
-            : ' WHERE d.fecha_deposito BETWEEN DATE_SUB(?, INTERVAL 29 DAY) AND ? ORDER BY d.fecha_deposito, d.id'),
+            : ' WHERE d.fecha_deposito BETWEEN DATE_SUB(?, INTERVAL 29 DAY) AND ? ORDER BY d.fecha_deposito, d.id',
         cliente ? [cliente] : [hoy, hoy]);
         return filas.map(({ file, ...fila }: Record<string, unknown>) => ({ ...fila, tiene_archivo: Boolean(file) }));
     }
@@ -133,7 +150,7 @@ export class DepositosClientesService {
     }
 
     async detalle(id: string) {
-        const [fila] = await this.db.query(columnas + ' WHERE d.id = ?', [this.id(id)]);
+        const [fila] = await this.consultarDepositos(' WHERE d.id = ?', [this.id(id)]);
         if (!fila) throw new NotFoundException('Depósito no encontrado.');
         const { file, ...deposito } = fila;
         const notas = await this.db.query(`
@@ -141,9 +158,14 @@ export class DepositosClientesService {
             FROM nota_credito_clientes n LEFT JOIN ventas v ON v.id = n.venta_id
             WHERE n.deposito_id = ? ORDER BY n.id
         `, [id]);
-        const ventas = fila.cliente_id ? await this.db.query(
-            'SELECT CAST(id AS CHAR) AS id, cod FROM ventas WHERE cliente_id = ? ORDER BY id DESC', [fila.cliente_id],
-        ) : [];
+        const ventas = fila.cliente_id && Number(fila.estado) === 1 && fila.banco_id ? await this.db.query(`
+            SELECT CAST(v.id AS CHAR) AS id, v.cod, v.total, v.saldo_actual, s.nombre AS sucursal,
+                   NULLIF(TRIM(CONCAT_WS(' ', co.nombres, co.apellidos)), '') AS vendedor
+            FROM ventas v
+            LEFT JOIN sucursals s ON s.id = v.sucursal_id
+            LEFT JOIN colaboradors co ON co.id = v.colaborador_id
+            WHERE v.cliente_id = ? ORDER BY v.id DESC
+        `, [fila.cliente_id]) : [];
         return { ...deposito, tiene_archivo: Boolean(file), notas, ventas };
     }
 
@@ -155,11 +177,14 @@ export class DepositosClientesService {
 
     async detalleVenta(id: string, ventaId: string) {
         const [venta] = await this.db.query(`
-            SELECT v.cod, v.saldo_actual, TRIM(CONCAT_WS(' ', c.nombres, c.apellidos)) AS cliente
+            SELECT v.cod, v.total, v.saldo_actual, TRIM(CONCAT_WS(' ', c.nombres, c.apellidos)) AS cliente,
+                   s.nombre AS sucursal, NULLIF(TRIM(CONCAT_WS(' ', co.nombres, co.apellidos)), '') AS vendedor
             FROM depositos_clientes d
             LEFT JOIN ventas anterior ON anterior.id = d.venta_id
             JOIN ventas v ON v.cliente_id = COALESCE(d.cliente_id, anterior.cliente_id)
             JOIN clientes c ON c.id = v.cliente_id
+            LEFT JOIN sucursals s ON s.id = v.sucursal_id
+            LEFT JOIN colaboradors co ON co.id = v.colaborador_id
             WHERE d.id = ? AND v.id = ?
         `, [this.id(id), this.id(ventaId)]);
         if (!venta) throw new NotFoundException('La cuenta no corresponde al cliente del depósito.');
@@ -189,6 +214,29 @@ export class DepositosClientesService {
                 UPDATE depositos_clientes SET estado = 1, banco_id = ?, usuario_valido = ?,
                 fecha_revisado = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
             `, [bancoId, usuario, fechaHonduras().fecha, id]);
+            return { success: true };
+        });
+    }
+
+    async rechazar(id: string, motivo: unknown, usuario: string) {
+        if (typeof motivo !== 'string' || !motivo.trim() || motivo.trim().length > 255) {
+            throw new BadRequestException('Escribe un motivo de rechazo de hasta 255 caracteres.');
+        }
+        return this.db.transaction(async manager => {
+            const [deposito] = await manager.query(
+                'SELECT estado, banco_id FROM depositos_clientes WHERE id = ? FOR UPDATE', [this.id(id)],
+            );
+            if (!deposito) throw new NotFoundException('Depósito no encontrado.');
+            if (![0, 1].includes(Number(deposito.estado)) || deposito.banco_id) {
+                throw new ConflictException('Solo puedes rechazar depósitos pendientes de validar.');
+            }
+            const [nota] = await manager.query('SELECT id FROM nota_credito_clientes WHERE deposito_id = ? LIMIT 1', [id]);
+            if (nota) throw new ConflictException('El depósito ya tiene notas de crédito.');
+            await manager.query(`
+                UPDATE depositos_clientes
+                SET estado = 2, monto_actual = 0, motivo_rechazo = ?, usuario_valido = ?,
+                    fecha_revisado = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+            `, [motivo.trim(), usuario, fechaHonduras().fecha, id]);
             return { success: true };
         });
     }

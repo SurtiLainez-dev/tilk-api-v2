@@ -11,6 +11,8 @@ export interface RegistrarHistorialCaja {
     tipo?: number;
     historial?: string | null;
     tipo_documento?: number | null;
+    recibo_dxc_incluido_en_factura?: boolean;
+    codigo_recibo_dxc_incluido?: string | null;
 }
 
 @Injectable()
@@ -45,6 +47,8 @@ export class PostearCuentaHistorialCajaService {
             const historial = datos.historial?.trim() || null;
 
             const esPagoNotaCredito = formaPagoId === '12' && tipo === 0 && tipoDocumento === 1 && esFactura;
+            const esReciboDxcIncluido = datos.recibo_dxc_incluido_en_factura === true &&
+                reciboId !== null && facturaId === null && tipo === 0 && tipoDocumento === 2;
 
             this.logger.log(
                 `[DATOS_NORMALIZADOS] Caja=${cajaId}, FormaPago=${formaPagoId}, ` +
@@ -80,7 +84,8 @@ export class PostearCuentaHistorialCajaService {
             if (
                 !Number.isFinite(total) ||
                 total < 0 ||
-                (total === 0 && !esPagoNotaCredito) ||
+                (total === 0 && !esPagoNotaCredito && !esReciboDxcIncluido) ||
+                (esReciboDxcIncluido && total !== 0) ||
                 (formaPagoId === '12' && tipoDocumento === 1 && total !== 0) ||
                 Math.abs(total * 100 - Math.round(total * 100)) > 0.000001
             ) {
@@ -152,8 +157,16 @@ export class PostearCuentaHistorialCajaService {
                     throw new BadRequestException('El recibo no corresponde a la caja.');
                 }
 
-                // Validación original de recibos.
-                if (Math.round(Number(recibo.total) * 100) !== Math.round(total * 100)) {
+                if (esReciboDxcIncluido) {
+                    const [detalle] = await manager.query(
+                        'SELECT SUM(total) AS total FROM cuerpo_pagos_extras WHERE recibo_id = ?',
+                        [reciboId],
+                    );
+                    if (Number(recibo.total) <= 0 ||
+                        Math.round(Number(detalle?.total) * 100) !== Math.round(Number(recibo.total) * 100)) {
+                        throw new BadRequestException('El recibo DXC no coincide con sus cargos.');
+                    }
+                } else if (Math.round(Number(recibo.total) * 100) !== Math.round(total * 100)) {
                     throw new BadRequestException('El total no coincide con el recibo.');
                 }
 
@@ -165,6 +178,7 @@ export class PostearCuentaHistorialCajaService {
                 const facturas = await manager.query(`
                     SELECT
                         fv.id,
+                        fv.venta_id,
                         fv.contador,
                         fv.total,
                         fv.caja_id
@@ -203,9 +217,23 @@ export class PostearCuentaHistorialCajaService {
                     );
 
                 } else {
-                    // Validación original para las demás formas de pago.
-
-                    if (Math.round(Number(factura.total) * 100) !== Math.round(total * 100)) {
+                    let dxcCentavos = 0;
+                    if (datos.codigo_recibo_dxc_incluido) {
+                        const [dxc] = await manager.query(`
+                            SELECT r.total FROM recibos r
+                            INNER JOIN historial_cajas hc ON hc.recibo_id = r.id
+                            WHERE r.codigo = ? AND r.venta_id = ? AND r.caja_id = ?
+                              AND hc.cajas_id = r.caja_id AND hc.forma_pago_id = ?
+                              AND hc.tipo = 0 AND hc.tipo_documento = 2 AND hc.total = 0
+                              AND EXISTS (SELECT 1 FROM cuerpo_pagos_extras WHERE recibo_id = r.id)
+                            LIMIT 1
+                        `, [datos.codigo_recibo_dxc_incluido, factura.venta_id, cajaId, formaPagoId]);
+                        dxcCentavos = Math.round(Number(dxc?.total) * 100);
+                        if (!Number.isSafeInteger(dxcCentavos) || dxcCentavos <= 0) {
+                            throw new BadRequestException('El recibo DXC no corresponde a la factura.');
+                        }
+                    }
+                    if (Math.round(Number(factura.total) * 100) + dxcCentavos !== Math.round(total * 100)) {
                         throw new BadRequestException('El total no coincide con la factura.');
                     }
                 }
@@ -265,7 +293,7 @@ export class PostearCuentaHistorialCajaService {
             this.logger.log(`[FORMA_PAGO_ENCONTRADA] ${JSON.stringify(formas[0])}`);
 
             const nombreForma = String(formas[0].nombre ?? '').trim().toUpperCase();
-            const esEfectivo = formaPagoId === '3';
+            const esEfectivo = formaPagoId === '3' && !esReciboDxcIncluido;
             const totalHistorial = formaPagoId === '12' ? '0.00' : total.toFixed(2);
 
             this.logger.log(
