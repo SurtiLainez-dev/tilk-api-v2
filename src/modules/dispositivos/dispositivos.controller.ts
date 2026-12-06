@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, Headers, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { Public } from '../../auth/decorators/public.decorator.js';
 import type { AuthenticatedRequest } from '../../auth/guards/passport-auth.guard.js';
@@ -16,6 +16,18 @@ export class DispositivosController {
     private async admin(req: AuthenticatedRequest) {
         await this.equipos.administrador(req.user.id);
         return { id: req.user.id, ...this.contexto(req) };
+    }
+
+    @Public()
+    @Get('acceso')
+    @HttpCode(204)
+    @Header('Cache-Control', 'no-store')
+    async acceso(
+        @Headers('x-tilk-acceso-proxy') clave: string | undefined,
+        @Headers('x-tilk-cert-verificado') verificacion: string | undefined,
+        @Headers('x-tilk-cert-cliente') pem: string | undefined,
+    ) {
+        await this.certificados.verificarAcceso(clave, verificacion, pem);
     }
 
     @Get()

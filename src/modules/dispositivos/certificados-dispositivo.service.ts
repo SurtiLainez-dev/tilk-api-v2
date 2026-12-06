@@ -1,5 +1,6 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { createHash, createPublicKey, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { createHash, createPublicKey, randomBytes, randomUUID, timingSafeEqual, X509Certificate } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { DataSource, EntityManager } from 'typeorm';
 import { TilkSignerService } from './tilk-signer.service.js';
@@ -11,7 +12,36 @@ const hash = (token: string) => createHash('sha256').update(token).digest('hex')
 
 @Injectable()
 export class CertificadosDispositivoService {
-    constructor(private readonly db: DataSource, private readonly equipos: DispositivosService, private readonly signer: TilkSignerService) {}
+    constructor(private readonly db: DataSource, private readonly equipos: DispositivosService,
+        private readonly signer: TilkSignerService, private readonly config: ConfigService) {}
+
+    async verificarAcceso(clave?: string, verificacion?: string, pem?: string) {
+        const secreto = this.config.get<string>('TILK_DEVICE_ACCESS_PROXY_SECRET');
+        const prohibido = () => new ForbiddenException('Dispositivo no registrado o no autorizado.');
+        if (!secreto || secreto.length < 32 || !clave || clave.length > 256 ||
+            !timingSafeEqual(Buffer.from(hash(secreto)), Buffer.from(hash(clave))) ||
+            verificacion !== 'SUCCESS' || !pem || pem.length > 8192) {
+            throw prohibido();
+        }
+
+        let certificado: X509Certificate;
+        try {
+            certificado = new X509Certificate(decodeURIComponent(pem));
+        } catch {
+            throw prohibido();
+        }
+        const ahora = Date.now();
+        if (certificado.ca || !(Date.parse(certificado.validFrom) <= ahora && ahora < Date.parse(certificado.validTo))) {
+            throw prohibido();
+        }
+
+        const [autorizado] = await this.db.query(`SELECT 1 FROM dispositivo_certificados c
+            JOIN dispositivos d ON d.id=c.dispositivo_id
+            WHERE c.fingerprint_sha256=? AND c.estado IN ('EMITIDO','ACTIVO')
+            AND c.revocado_at IS NULL AND c.expira_at>NOW() AND d.estado='AUTORIZADO'
+            LIMIT 1`, [certificado.fingerprint256.replaceAll(':', '').toLowerCase()]);
+        if (!autorizado) throw prohibido();
+    }
 
     async certificados(uuid: string) {
         const d = await this.equipos.buscar(this.db.manager, uuid);

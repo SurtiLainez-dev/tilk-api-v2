@@ -241,3 +241,83 @@ Antes de exigir este control a todo el ERP, deben restringirse los accesos
 directos a Laravel y migrarse o protegerse sus consumidores. La prueba de
 navegador demuestra posesión de la clave creada en ese perfil y requiere
 aprobación administrativa. No certifica la propiedad física del equipo.
+# Acceso al portal por certificado de dispositivo
+
+En el portal HTTPS, Nginx solicita el certificado al navegador y verifica que
+pertenezca a la CA de dispositivos. NestJS comprueba en MySQL la huella SHA-256,
+la vigencia, la revocación y el estado autorizado del equipo. El login conserva
+la autenticación de usuario existente. La excepción local aplica a Nuxt en
+modo desarrollo, accedido directamente desde loopback.
+
+Para reutilizar los certificados existentes con la BD compartida, instala
+**solo el certificado público** de la CA que los emitió en el servidor que
+termina HTTPS. Extrae el certificado público del firmador de pruebas:
+
+```bash
+sudo openssl x509 -in /var/lib/tilk-signer-test/tilk-ca.pem \
+  -out /etc/nginx/tilk-dispositivos-ca.crt
+```
+
+Si Nginx está en otro host, exporta a un archivo con extensión `.crt` y
+transfiere solo ese archivo. El PEM original contiene también la clave privada.
+Para nuevas emisiones desde producción, el firmador necesita su propia CA
+persistente o acceso controlado al firmador existente. Si usas una CA nueva,
+configura la confianza en ambas CA públicas durante la transición.
+
+Configura dos secretos aleatorios distintos de al menos 32 caracteres (por
+ejemplo, genera cada uno con `openssl rand -hex 32`). El secreto de Nest
+`TILK_DEVICE_ACCESS_PROXY_SECRET` se usa únicamente en el subrequest de Nginx.
+El secreto de Nitro `NUXT_TILK_DEVICE_ACCESS_PROXY_SECRET` se envía únicamente
+al upstream Nuxt en ubicaciones ya autorizadas. Guarda los valores reales en
+configuración privada del servidor.
+
+En el vhost HTTPS que recibe directamente la conexión del navegador:
+
+```nginx
+ssl_client_certificate /etc/nginx/tilk-dispositivos-ca.crt;
+ssl_verify_client optional;
+error_page 495 =403 /dispositivo-no-registrado;
+
+location = /_tilk/verificar-dispositivo {
+    internal;
+    proxy_pass http://127.0.0.1:3100/api/dispositivos/acceso;
+    proxy_method GET;
+    proxy_pass_request_body off;
+    proxy_pass_request_headers off;
+    proxy_set_header Content-Length "";
+    proxy_set_header X-Tilk-Acceso-Proxy "SECRETO_NEST";
+    proxy_set_header X-Tilk-Cert-Verificado $ssl_client_verify;
+    proxy_set_header X-Tilk-Cert-Cliente $ssl_client_escaped_cert;
+}
+```
+
+Usa el upstream Nest real del entorno (`3101` para la API de pruebas en el host
+descrito). Si el proxy y Nest están en hosts diferentes, usa un canal privado
+cifrado. Si un CDN termina TLS antes de Nginx, aplica mTLS en el punto que
+recibe el certificado del navegador o configura acceso directo al proxy.
+
+En las ubicaciones existentes del portal privado y de la API de sesión de
+Nuxt agrega, al mismo nivel de sus otros `proxy_set_header`:
+
+```nginx
+auth_request /_tilk/verificar-dispositivo;
+proxy_set_header X-Tilk-Acceso-Portal "SECRETO_NITRO";
+proxy_cache off;
+```
+
+Para ubicaciones que sirven páginas privadas, agrega además
+`error_page 403 =303 /dispositivo-no-registrado;`. Conserva sin
+`auth_request` la ruta `/dispositivo-no-registrado`, los recursos estáticos de
+Nuxt, las rutas públicas existentes y la inscripción por enlace. Si la
+ubicación actual `/` incluye todo, separa esas ubicaciones públicas antes
+de protegerla. Protege también `/api/dispositivo/acceso` y las rutas privadas
+de API del portal en sus respectivos vhosts, incluso si tienen ubicaciones
+propias. Mantén los procesos de origen accesibles únicamente por loopback o
+red privada. En cualquier ubicación pública que haga proxy a Nuxt, elimina
+el encabezado de entrada con `proxy_set_header X-Tilk-Acceso-Portal "";`.
+Recarga también el proceso Nuxt con su secreto de entorno al desplegar.
+
+Antes de aplicar a producción, valida la configuración con `sudo nginx -t`
+y prueba en el vhost de pruebas un equipo ya inscrito, otro sin certificado
+y un certificado revocado de un equipo de prueba. Comprueba el acceso directo
+al login, el POST de sesión y la inscripción desde un equipo nuevo.
