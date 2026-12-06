@@ -4,7 +4,7 @@ FROM node:24-alpine AS development
 WORKDIR /app
 
 # Chromium para generar PDF con Puppeteer
-RUN apk add --no-cache chromium fontconfig ttf-dejavu
+RUN apk add --no-cache chromium fontconfig ttf-dejavu openssl
 
 ENV PUPPETEER_SKIP_DOWNLOAD=true
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
@@ -39,7 +39,7 @@ ENV NODE_ENV=production
 ENV PORT=3001
 
 # Chromium para generar PDF con Puppeteer
-RUN apk add --no-cache chromium fontconfig ttf-dejavu
+RUN apk add --no-cache chromium fontconfig ttf-dejavu openssl
 
 ENV PUPPETEER_SKIP_DOWNLOAD=true
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium

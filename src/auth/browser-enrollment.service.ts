@@ -43,6 +43,8 @@ export class BrowserEnrollmentService {
             await manager.query(`INSERT INTO tilk_inscripciones_navegador
                 (id, dispositivo_id, user_id, creado_por, token_hash, origen, expira_at)
                 VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP() + INTERVAL 15 MINUTE)`, [id, row.id, userId, admin, digest(token), origin]);
+            await manager.query(`INSERT INTO dispositivo_eventos (dispositivo_id,user_id,evento,resultado,descripcion)
+                VALUES (?,?,'NAVEGADOR_ENLACE_GENERADO','OK','Se generó una invitación de navegador.')`, [row.id, admin]);
         });
         return { enlace: origin + '/inscribir-equipo#' + token };
     }
@@ -63,19 +65,24 @@ export class BrowserEnrollmentService {
 
     async register(origin: string, body: { token: string; email: string; password: string; clave: string; firma: string }, agent: string) {
         const tokenHash = digest(body.token);
-        const [row] = await this.db.query(`SELECT i.id, u.password FROM tilk_inscripciones_navegador i ${allowed}
+        const [row] = await this.db.query(`SELECT i.id,i.dispositivo_id,i.user_id,u.password FROM tilk_inscripciones_navegador i ${allowed}
             WHERE i.token_hash = ? AND i.origen = ? AND i.estado = 'INVITADO'
               AND i.expira_at > UTC_TIMESTAMP() AND u.email = ? AND d.estado IN ('DETECTADO','PENDIENTE','AUTORIZADO')`, [tokenHash, origin, body.email]);
         if (!row || !await compare(body.password, String(row.password).replace(/^\$2y\$/, '$2b$'))) {
             throw new UnauthorizedException('La invitación venció o los datos de la cuenta no coinciden');
         }
         this.checkSignature(body.clave, body.firma, ['tilk-inscripcion-v1', origin, body.token]);
-        const result = await this.db.query(`UPDATE tilk_inscripciones_navegador i ${allowed}
-            SET i.estado = 'PENDIENTE', i.clave_publica = ?, i.navegador = ?, i.registrado_at = UTC_TIMESTAMP()
-            WHERE i.id = ? AND i.estado = 'INVITADO' AND i.expira_at > UTC_TIMESTAMP()
-              AND d.estado IN ('DETECTADO','PENDIENTE','AUTORIZADO')`, [body.clave, agent.slice(0, 255), row.id]);
-        if (result.affectedRows !== 1) throw new ConflictException('La invitación ya no está disponible');
-        return { id: row.id };
+        return this.db.transaction(async manager => {
+            const result = await manager.query(`UPDATE tilk_inscripciones_navegador i ${allowed}
+                SET i.estado = 'PENDIENTE', i.clave_publica = ?, i.navegador = ?, i.registrado_at = UTC_TIMESTAMP()
+                WHERE i.id = ? AND i.estado = 'INVITADO' AND i.expira_at > UTC_TIMESTAMP()
+                  AND d.estado IN ('DETECTADO','PENDIENTE','AUTORIZADO')`, [body.clave, agent.slice(0, 255), row.id]);
+            if (result.affectedRows !== 1) throw new ConflictException('La invitación ya no está disponible');
+            await manager.query(`INSERT INTO dispositivo_eventos (dispositivo_id,user_id,evento,resultado,descripcion,user_agent)
+                VALUES (?,?,'NAVEGADOR_REGISTRADO','OK','Registro de navegador enviado a revisión.',?)`,
+            [row.dispositivo_id, row.user_id, agent.slice(0, 255)]);
+            return { id: row.id };
+        });
     }
 
     async decision(origin: string, id: string, approve: boolean, admin: number) {

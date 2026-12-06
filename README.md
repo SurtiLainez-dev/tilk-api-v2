@@ -185,6 +185,25 @@ La aplicación utiliza la configuración existente de DigitalOcean Spaces. Las
 evidencias quedan privadas y se guardan en `ficha_garantia_archivos` al enviar
 la ficha. Los QR de recibos impresos conservan la ruta `/surti/qr/:token`.
 
+## Certificados de dispositivos en NestJS
+
+El módulo usa las tablas existentes `dispositivos`, `dispositivo_users`,
+`dispositivo_solicitudes`, `dispositivo_eventos`, `dispositivo_inscripciones`
+y `dispositivo_certificados`. Reutiliza los dispositivos, enlaces e historial
+existentes en la misma base de datos.
+
+Para habilitar el firmador interno en pruebas, configura
+`TILK_SIGNER_CA_DIR=/app/tilk-signer-ca` en el entorno de NestJS y monta un
+volumen persistente y privado en esa ruta. El usuario del contenedor necesita
+permiso de escritura sobre el directorio. En la primera emisión, NestJS crea
+`tilk-ca.pem` y lo reutiliza en las siguientes. Este archivo contiene la clave
+privada de la autoridad y debe quedar fuera del repositorio y de las rutas
+públicas. Conserva el volumen al reconstruir o reemplazar el contenedor.
+
+El navegador envía el CSR al mismo backend. NestJS verifica su firma y emite
+un certificado de cliente vinculado al UUID del dispositivo. Si la emisión
+falla, el enlace queda disponible hasta su vencimiento.
+
 ## Inscripción de navegadores por enlace
 
 1. En una base de pruebas, ejecuta `src/database/sql/inscripcion-navegadores.sql`.
