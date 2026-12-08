@@ -8,6 +8,7 @@ import { AppService } from './app.service.js';
 import { DatabaseModule } from './database/database.module.js';
 
 import { AuthModule } from './auth/auth.module.js';
+import { DispositivosModule } from './modules/dispositivos/dispositivos.module.js';
 import { CajaModule } from './modules/caja/caja.module.js';
 import { MailModule } from './common/mail/mail.module.js';
 import { ColaboradoresModule } from './modules/colaboradores/colaboradores.module.js';
@@ -46,6 +47,7 @@ import { TraspasosModule } from './modules/traspasos/traspasos.module.js';
     // MÓDULOS EXISTENTES
     SpacesModule,
     AuthModule,
+    DispositivosModule,
     CajaModule,
     MailModule,
     ColaboradoresModule,

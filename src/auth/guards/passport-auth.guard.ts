@@ -1,5 +1,7 @@
 
 import {CanActivate, ExecutionContext, Injectable, UnauthorizedException,} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { BrowserEnrollmentService } from '../browser-enrollment.service.js';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 
@@ -14,6 +16,8 @@ export class PassportAuthGuard implements CanActivate {
     constructor(
         private readonly reflector: Reflector,
         private readonly authService: AuthService,
+        private readonly config: ConfigService,
+        private readonly enrollment: BrowserEnrollmentService,
     ) {}
 
     async canActivate(context: ExecutionContext,): Promise<boolean> {
@@ -58,6 +62,23 @@ export class PassportAuthGuard implements CanActivate {
         const token = match[1];
 
         request.user = await this.authService.validarToken(token);
+        if (this.config.get('TILK_BROWSER_ACCESS_REQUIRED') === 'true') {
+            const header = request.headers['x-tilk-browser-proof'];
+            let proof: { id?: string; reto?: string; firma?: string } | null;
+            try {
+                proof = typeof header === 'string' && header.length < 300 ? JSON.parse(header) : null;
+            } catch {
+                proof = null;
+            }
+            if (!proof || typeof proof.id !== 'string' || typeof proof.reto !== 'string' || typeof proof.firma !== 'string'
+                || !/^[a-f0-9-]{36}$/i.test(proof.id) || !/^[\w-]{43}$/.test(proof.reto) || !/^[\w-]{86}$/.test(proof.firma)) {
+                throw new UnauthorizedException('Se requiere comprobar el navegador registrado');
+            }
+            const origin = this.enrollment.origin(request.headers.origin ?? request.get('X-Tilk-Enrollment-Origin'));
+            await this.enrollment.assertBound(proof.id, token);
+            const { userId } = await this.enrollment.prove(origin, proof.id, proof.reto, proof.firma);
+            if (userId !== request.user.id) throw new UnauthorizedException('El navegador no está registrado para esta cuenta');
+        }
 
         return true;
     }

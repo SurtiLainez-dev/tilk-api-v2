@@ -4,6 +4,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 
 import { CajaService } from './caja.service.js';
+import { CajaRecibosWhatsappService } from './caja-recibos-whatsapp.service.js';
 import { CajaSesionService } from './caja-sesion.service.js';
 import { CajaCredencialesService } from './caja-credenciales.service.js';
 import { CajaDistribucionService } from './caja-distribucion.service.js';
@@ -47,7 +48,50 @@ export class CajaController {
         private readonly cierresDocumentoService: CajaCierresDocumentoService,
         private readonly cierresPdfService: CajaCierresPdfService,
         private readonly documentosMultipart: DocumentosMultipartService,
+        private readonly recibosWhatsapp: CajaRecibosWhatsappService,
     ) {}
+
+    private async cajaActivaWhatsapp(token: string, usuario: string) {
+        if (!token?.trim()) throw new UnauthorizedException('Se requiere una sesión de caja válida.');
+        const sesion = await this.cajaSesionService.validarSesion(token.trim(), usuario);
+        if (!sesion?.data?.caja_id) throw new UnauthorizedException('No hay una caja activa.');
+        return String(sesion.data.caja_id);
+    }
+
+    @Get('recibos/:codigo/whatsapp/telefonos')
+    async listarTelefonosRecibo(
+        @Req() req: AuthenticatedRequest,
+        @Headers('x-caja-token') token: string,
+        @Param('codigo') codigo: string,
+    ) {
+        const usuario = String(req.user.id);
+        return this.recibosWhatsapp.listar(codigo, await this.cajaActivaWhatsapp(token, usuario), usuario);
+    }
+
+    @Post('recibos/:codigo/whatsapp')
+    @HttpCode(202)
+    async enviarReciboWhatsapp(
+        @Req() req: AuthenticatedRequest,
+        @Headers('x-caja-token') token: string,
+        @Param('codigo') codigo: string,
+        @Body('telefono_id') telefonoId: unknown,
+        @Body('autorizacion_cliente') autorizacion: unknown,
+    ) {
+        const usuario = String(req.user.id);
+        const caja = await this.cajaActivaWhatsapp(token, usuario);
+        return this.recibosWhatsapp.enviar(codigo, caja, usuario, telefonoId, autorizacion);
+    }
+
+    @Post('recibos/:codigo/correo')
+    @HttpCode(200)
+    async enviarReciboCorreo(
+        @Req() req: AuthenticatedRequest,
+        @Headers('x-caja-token') token: string,
+        @Param('codigo') codigo: string,
+    ) {
+        const usuario = String(req.user.id);
+        return this.recibosWhatsapp.enviarCorreoPosteo(codigo, await this.cajaActivaWhatsapp(token, usuario), usuario);
+    }
 
     // ==========================================
     // LISTAR CAJAS DEL USUARIO

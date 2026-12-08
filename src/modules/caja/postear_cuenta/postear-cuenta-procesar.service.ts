@@ -9,6 +9,8 @@ import { PostearCuentaEstadoCuentaService } from './registrar-estado-cuenta.serv
 import { PostearCuentaHistorialCajaService } from './postear-cuenta-historial-caja.service.js';
 import { PostearCuentaLimiteCreditoService } from './postear-cuenta-limite-credito.service.js';
 import { NotasCreditoAplicacionesService } from '../../notas-credito-clientes/notas-credito-aplicaciones.service.js';
+import { CajaRecibosWhatsappService } from '../caja-recibos-whatsapp.service.js';
+import { TelefonosClientesEntity } from '../../../database/entities/telefonos_clientes.entity.js';
 
 export interface ProcesarPagoCuentaDto {
     operacion_id: string;
@@ -70,6 +72,7 @@ export class PostearCuentaProcesarService {
         private readonly historialCaja: PostearCuentaHistorialCajaService,
         private readonly limitesCredito: PostearCuentaLimiteCreditoService,
         private readonly notasCredito: NotasCreditoAplicacionesService,
+        private readonly recibosWhatsapp: CajaRecibosWhatsappService,
     ) {}
 
     listarNotas(ventaSlug: string) {
@@ -394,7 +397,7 @@ export class PostearCuentaProcesarService {
             throw new BadRequestException('El historial no es válido.');
         }
 
-        return this.dataSource.transaction('READ COMMITTED', async (manager) => {
+        const resultado = await this.dataSource.transaction('READ COMMITTED', async (manager) => {
 
             // 1. Bloquear operación.
 
@@ -429,9 +432,10 @@ export class PostearCuentaProcesarService {
                     throw new ConflictException('La operación completada no tiene respuesta.');
                 }
 
-                return typeof operacion.respuesta === 'string'
+                const respuesta = typeof operacion.respuesta === 'string'
                     ? JSON.parse(operacion.respuesta)
                     : operacion.respuesta;
+                return { respuesta, principalId: null };
             }
 
             if (operacion.estado !== 'PENDIENTE') {
@@ -671,6 +675,11 @@ export class PostearCuentaProcesarService {
             // 15. Respuesta pública.
             // No exponer IDs internos.
 
+            const principal = datos.contexto_contabilidad ? null : await manager.findOne(TelefonosClientesEntity, {
+                select: { id: true },
+                where: { cliente_id: String(venta.cliente_id), is_principal: 1 },
+                order: { id: 'ASC' },
+            });
             const respuesta = {
                 success: true,
                 message: 'Pago registrado correctamente.',
@@ -694,6 +703,9 @@ export class PostearCuentaProcesarService {
                     total_nuevo: historial.caja_total_nuevo,
                 },
                 avisar_auditoria: datos.avisar_auditoria,
+                ...(!datos.contexto_contabilidad && {
+                    whatsapp_automatico: principal ? { estado: 'PENDIENTE' } : { estado: 'SIN_PRINCIPAL' },
+                }),
             };
 
             // 16. Marcar operación completada.
@@ -724,7 +736,34 @@ export class PostearCuentaProcesarService {
                 `recibo=${recibo.codigo}`,
             );
 
-            return respuesta;
+            return { respuesta, principalId: principal ? String(principal.id) : null };
         });
+
+        if (!resultado.principalId) return resultado.respuesta;
+
+        const codigo = resultado.respuesta.recibo.codigo;
+        let estado = 'SOLICITADO';
+        let mensaje: string | undefined;
+        try {
+            await this.recibosWhatsapp.enviar(codigo, cajaId, userId, resultado.principalId, false, true);
+        } catch (error) {
+            estado = error instanceof BadRequestException ? 'NO_ENVIADO' : 'SIN_CONFIRMAR';
+            mensaje = error instanceof BadRequestException
+                ? error.message
+                : 'No se pudo confirmar el envío automático. Revisa el estado en Chatwoot.';
+            this.logger.warn(`WhatsApp del recibo ${codigo}: ${estado}`);
+        }
+
+        const whatsapp = { estado, mensaje };
+        const respuesta = { ...resultado.respuesta, whatsapp_automatico: whatsapp };
+        try {
+            await this.dataSource.query(
+                'UPDATE caja_operaciones_pago SET respuesta = ? WHERE operacion_id = ? AND estado = ?',
+                [JSON.stringify(respuesta), datos.operacion_id.toLowerCase(), 'COMPLETADO'],
+            );
+        } catch {
+            this.logger.warn(`No se pudo guardar el estado de WhatsApp del recibo ${codigo}.`);
+        }
+        return respuesta;
     }
 }
