@@ -84,7 +84,13 @@ export class AuthService {
             );
         }
 
-        if (response.status === 401 || response.status === 403) {
+        if (response.status === 403) {
+            throw new ServiceUnavailableException(
+                'El servidor de autenticación rechazó la conexión de TILK API v2',
+            );
+        }
+
+        if (response.status === 401) {
             throw new UnauthorizedException(
                 'Token inválido, vencido o revocado',
             );
