@@ -127,10 +127,8 @@ export class CajaRecibosWhatsappService {
         if (automatico && !destino.principal) {
             throw new BadRequestException('El teléfono principal del cliente cambió antes del envío.');
         }
-        if (destino.requiere_autorizacion && autorizacion !== true) {
-            throw new BadRequestException(automatico
-                ? 'El teléfono principal requiere autorización para recibir el recibo por WhatsApp.'
-                : 'Confirma que el cliente autorizó el envío de este recibo por WhatsApp.');
+        if (!automatico && destino.requiere_autorizacion && autorizacion !== true) {
+            throw new BadRequestException('Confirma que el cliente autorizó el envío de este recibo por WhatsApp.');
         }
 
         const token = await this.db.transaction(manager => this.token(manager, recibo, usuario));
