@@ -10,6 +10,19 @@ const vigencia = 90;
 const resumen = 'uuid,serial,fingerprint_sha256,estado,emitido_at,activado_at,expira_at,revocado_at,motivo_revocacion,created_at';
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 
+function resumenCertificado({ certificado_pem, ...datos }: { certificado_pem: string } & Record<string, unknown>) {
+    try {
+        const certificado = new X509Certificate(certificado_pem);
+        return {
+            ...datos,
+            emitido_at: new Date(certificado.validFrom).toISOString(),
+            expira_at: new Date(certificado.validTo).toISOString(),
+        };
+    } catch {
+        return datos;
+    }
+}
+
 @Injectable()
 export class CertificadosDispositivoService {
     constructor(private readonly db: DataSource, private readonly equipos: DispositivosService,
@@ -45,19 +58,19 @@ export class CertificadosDispositivoService {
 
     async certificados(uuid: string) {
         const d = await this.equipos.buscar(this.db.manager, uuid);
-        const certificados = await this.db.query(`SELECT ${resumen} FROM dispositivo_certificados WHERE dispositivo_id=? ORDER BY id DESC`, [d.id]);
-        return respuestaDispositivo({ dispositivo_uuid: uuid, dispositivo_estado: d.estado, certificados });
+        const certificados = await this.db.query(`SELECT ${resumen},certificado_pem FROM dispositivo_certificados WHERE dispositivo_id=? ORDER BY id DESC`, [d.id]);
+        return respuestaDispositivo({ dispositivo_uuid: uuid, dispositivo_estado: d.estado, certificados: certificados.map(resumenCertificado) });
     }
 
     async certificado(uuid: string, certificado: string, descargar = false) {
         const d = await this.equipos.buscar(this.db.manager, uuid);
-        const [fila] = await this.db.query(`SELECT ${descargar ? 'certificado_pem,estado,expira_at' : resumen}
+        const [fila] = await this.db.query(`SELECT ${descargar ? 'certificado_pem,estado,expira_at' : resumen + ',certificado_pem'}
             FROM dispositivo_certificados WHERE dispositivo_id=? AND uuid=?`, [d.id, certificado]);
         if (!fila) throw new NotFoundException('Certificado no encontrado.');
         if (descargar && (!['EMITIDO','ACTIVO'].includes(fila.estado) || new Date(fila.expira_at).getTime() <= Date.now())) {
             throw new ConflictException('El certificado no está vigente.');
         }
-        return fila;
+        return descargar ? fila : resumenCertificado(fila);
     }
 
     async revocar(uuid: string, certificado: string, motivo: unknown, actor: ActorDispositivo) {
