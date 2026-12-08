@@ -6,6 +6,25 @@ import {
 } from '@nestjs/common';
 
 import { ConfigService } from '@nestjs/config';
+import { BASE_QR_RECIBO } from '../../../common/helpers/recibo-qr.helper.js';
+
+type ContactoChatwoot = { id: number; name?: string; phone_number: string; blocked?: boolean };
+type ConversacionChatwoot = { id: number; inbox_id: number; status: string };
+type PlantillaChatwoot = {
+    id?: string;
+    name: string;
+    language: string;
+    status: string;
+    parameter_format?: string;
+    components?: Array<{
+        type: string;
+        text?: string;
+        buttons?: Array<{ type: string; url?: string }>;
+    }>;
+};
+
+const PLANTILLA_RECIBO = 'notificacion_pago';
+const URL_BOTON_RECIBO = BASE_QR_RECIBO + '{{1}}';
 
 @Injectable()
 export class ChatwootService {
@@ -102,7 +121,7 @@ export class ChatwootService {
 
         const accountId = this.obtenerAccountId();
 
-        return this.request(
+        return this.request<{ id?: number; status?: string }>(
             `/api/v1/accounts/${accountId}/conversations/${conversationId}/messages`,
             'POST',
             {
@@ -112,5 +131,120 @@ export class ChatwootService {
                 content_type: 'text',
             },
         );
+    }
+
+    async resolverConversacion(conversacion: number) {
+        const ruta = `/api/v1/accounts/${this.obtenerAccountId()}/conversations/${conversacion}/toggle_status`;
+        await this.request(ruta, 'POST', { status: 'resolved' });
+    }
+
+    async derivarConsultaSaldo(conversacion: number) {
+        const ruta = `/api/v1/accounts/${this.obtenerAccountId()}/conversations/${conversacion}`;
+        const equipo = Number(this.configService.get<string>('CHATWOOT_SALDOS_TEAM_ID'));
+        if (Number.isSafeInteger(equipo) && equipo > 0) {
+            await this.request(ruta + '/assignments', 'POST', { team_id: equipo });
+        }
+        await this.request(ruta + '/toggle_status', 'POST', { status: 'open' });
+        await this.request(ruta + '/messages', 'POST', {
+            content: 'El cliente solicitó ayuda para consultar su saldo después de tres intentos. Verifica su identidad antes de compartir datos.',
+            private: true,
+            message_type: 'outgoing',
+            content_type: 'text',
+        });
+    }
+
+    async enviarRecibo(recibo: {
+        numero: string;
+        nombreContacto: string;
+        codigo: string;
+        monto: string;
+        sufijo: string;
+    }) {
+        const inboxId = Number(this.configService.get('CHATWOOT_WHATSAPP_INBOX_ID'));
+        if (!Number.isSafeInteger(inboxId) || inboxId <= 0) {
+            throw new ServiceUnavailableException('Configura la bandeja de WhatsApp de Chatwoot.');
+        }
+
+        const base = `/api/v1/accounts/${this.obtenerAccountId()}`;
+        const idioma = this.configService.get<string>('CHATWOOT_RECIBO_TEMPLATE_LANGUAGE') || 'es_HN';
+        const { payload: plantillas } = await this.request<{ payload: PlantillaChatwoot[] }>(
+            `${base}/inboxes/${inboxId}/message_templates?name=${PLANTILLA_RECIBO}`,
+        );
+        const plantilla = plantillas.find(item => item.name === PLANTILLA_RECIBO
+            && item.language.toLowerCase() === idioma.toLowerCase() && item.status.toUpperCase() === 'APPROVED');
+        if (!plantilla) {
+            throw new ServiceUnavailableException('La bandeja de Chatwoot no tiene aprobada la plantilla notificacion_pago en el idioma configurado.');
+        }
+
+        const componentes = plantilla.components ?? [];
+        const cuerpo = componentes.find(componente => componente.type === 'BODY')?.text ?? '';
+        const botones = componentes.find(componente => componente.type === 'BUTTONS')?.buttons ?? [];
+        const indiceBoton = botones.findIndex(boton => boton.type.toUpperCase() === 'URL' && boton.url === URL_BOTON_RECIBO);
+        if (indiceBoton < 0) {
+            throw new ServiceUnavailableException(
+                `La plantilla notificacion_pago (${plantilla.id ?? idioma}) sincronizada en Chatwoot no tiene el botón del recibo con la URL esperada. Revisa la cuenta de WhatsApp asociada a la bandeja.`,
+            );
+        }
+        if (plantilla.parameter_format === 'NAMED' || !cuerpo.includes('{{1}}') || !cuerpo.includes('{{2}}')) {
+            throw new ServiceUnavailableException('La plantilla de Chatwoot debe tener las variables de monto y referencia en el cuerpo.');
+        }
+        const parametrosBoton = Array.from({ length: indiceBoton + 1 }, (_, indice) => indice === indiceBoton ? {
+            type: 'url',
+            parameter: recibo.sufijo,
+            url: URL_BOTON_RECIBO,
+            variables: ['1'],
+        } : null);
+
+        const { payload } = await this.request<{ payload: ContactoChatwoot[] }>(
+            `${base}/contacts/search?q=${encodeURIComponent(recibo.numero)}`,
+        );
+        const existente = payload.find(contacto => contacto.phone_number === recibo.numero);
+        if (existente?.blocked) {
+            throw new ServiceUnavailableException('Este contacto está bloqueado en Chatwoot.');
+        }
+
+        if (existente && recibo.nombreContacto && existente.name !== recibo.nombreContacto) {
+            await this.request(`${base}/contacts/${existente.id}`, 'PUT', { name: recibo.nombreContacto });
+        }
+
+        const contacto = existente ?? (await this.request<{ payload: { contact: ContactoChatwoot } }>(
+            `${base}/contacts`, 'POST', {
+                inbox_id: inboxId,
+                name: recibo.nombreContacto || recibo.numero,
+                phone_number: recibo.numero,
+            },
+        )).payload.contact;
+
+        const conversaciones = await this.request<{ payload: ConversacionChatwoot[] }>(
+            `${base}/contacts/${contacto.id}/conversations`,
+        );
+        const conversacion = conversaciones.payload.find(item => item.inbox_id === inboxId && item.status === 'open')
+            ?? conversaciones.payload.find(item => item.inbox_id === inboxId)
+            ?? await this.request<ConversacionChatwoot>(`${base}/conversations`, 'POST', {
+                inbox_id: inboxId,
+                contact_id: contacto.id,
+            });
+
+        const mensaje = await this.request<{ id?: number; status?: string }>(
+            `${base}/conversations/${conversacion.id}/messages`, 'POST', {
+                message_type: 'outgoing',
+                private: false,
+                content_type: 'text',
+                content: cuerpo.replace(/\{\{([12])\}\}/g, (_variable, posicion) => posicion === '1' ? recibo.monto : recibo.codigo),
+                template_params: {
+                    name: plantilla.name,
+                    category: 'UTILITY',
+                    language: plantilla.language,
+                    processed_params: {
+                        body: { '1': recibo.monto, '2': recibo.codigo },
+                        buttons: parametrosBoton,
+                    },
+                },
+            },
+        );
+        if (!mensaje.id || mensaje.status === 'failed') {
+            throw new ServiceUnavailableException('Chatwoot no confirmó la recepción del mensaje.');
+        }
+        return { mensaje_id: mensaje.id };
     }
 }

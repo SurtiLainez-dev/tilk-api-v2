@@ -23,6 +23,7 @@ export class MailService {
         destinatario: string,
         asunto: string,
         contenidoHtml: string,
+        nombreRemitente?: string,
     ): Promise<void> {
         const host =
             this.configService.getOrThrow<string>('MAIL_HOST');
@@ -51,7 +52,7 @@ export class MailService {
                 'MAIL_FROM_ADDRESS',
             );
 
-        const fromName =
+        const fromName = nombreRemitente ??
             this.configService.get<string>(
                 'MAIL_FROM_NAME',
                 'TILK',
@@ -181,5 +182,25 @@ export class MailService {
             'Surtidora Lainez | Nuevo PIN de Caja',
             html,
         );
+    }
+
+    async enviarReciboPosteo(
+        email: string,
+        datos: { cliente: string; monto: string; cuenta: string; codigo: string; url: string },
+    ): Promise<void> {
+        const ruta = join(process.cwd(), 'dist', 'common', 'mail', 'templates', 'recibo-posteo.html');
+        const plantilla = await readFile(ruta, 'utf8');
+        const valores: Record<string, string> = {
+            CLIENTE: datos.cliente,
+            MONTO: datos.monto,
+            CUENTA: datos.cuenta,
+            CODIGO: datos.codigo,
+            URL: datos.url,
+        };
+        const html = plantilla.replace(/\{\{([A-Z]+)\}\}/g, (_variable, clave) =>
+            (valores[clave] ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+                .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;'),
+        );
+        await this.enviarCorreo(email, `Surtidora Lainez | Recibo de pago ${datos.codigo}`, html, 'Surtidora Lainez');
     }
 }

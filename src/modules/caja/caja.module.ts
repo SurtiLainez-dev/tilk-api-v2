@@ -15,6 +15,8 @@ import { PostearCuentaLimiteCreditoService } from './postear_cuenta/postear-cuen
 import { PostearCuentaProcesarService } from './postear_cuenta/postear-cuenta-procesar.service.js';
 
 import { DocumentosModule } from '../documentos/documentos.module.js';
+import { WhatsappModule } from '../whatsapp/whatsapp.module.js';
+import { CajaRecibosWhatsappService } from './caja-recibos-whatsapp.service.js';
 
 import { FormasPagoController } from './formas-pago/formas-pago.controller.js';
 import { FormasPagoService } from './formas-pago/formas-pago.service.js';
@@ -34,6 +36,7 @@ import {
     CajaSesionDispositivo,
     VentasEntity,
     PagosContratos,
+    TelefonosClientesEntity,
 } from '../../database/entities/index.js';
 
 import { MailModule } from '../../common/mail/mail.module.js';
@@ -97,9 +100,11 @@ import { CajaEgresosOtroDiaService } from './egreso/caja-egresos-otro-dia.servic
             CajaSesionDispositivo,
             VentasEntity,
             PagosContratos,
+            TelefonosClientesEntity,
         ]),
 
         MailModule,
+        WhatsappModule,
         UsuariosModule,
         PermisosModule,
         ColaboradoresModule,
@@ -127,6 +132,7 @@ import { CajaEgresosOtroDiaService } from './egreso/caja-egresos-otro-dia.servic
     ],
 
     providers: [
+        CajaRecibosWhatsappService,
         CajaService,
         CajaSesionService,
         CajaCredencialesService,

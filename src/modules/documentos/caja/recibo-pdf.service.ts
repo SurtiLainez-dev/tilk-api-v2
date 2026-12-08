@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fechaHonduras } from '../../../common/helpers/fecha.helper.js';
+import { urlQrRecibo } from '../../../common/helpers/recibo-qr.helper.js';
 
 export interface DatosReciboPdf {
     es_dxc?: boolean;
@@ -90,9 +91,7 @@ export class ReciboPdfService {
 
             this.logger.log(`${prefijo} PASO 1: Generando QR`);
 
-            const urlVerificacion =
-                'https://surtilainez.com/surti/qr/' +
-                encodeURIComponent(datos.qr_token);
+            const urlVerificacion = urlQrRecibo(datos.qr_token);
 
             const qrImagen = await QRCode.toDataURL(urlVerificacion, {
                 width: 300,
