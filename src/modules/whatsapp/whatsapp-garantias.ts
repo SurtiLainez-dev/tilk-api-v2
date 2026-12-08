@@ -51,7 +51,7 @@ const CONSULTAR_GARANTIA = [
     OPCIONES,
 ].join('\n');
 
-const DESPEDIDA = [
+export const DESPEDIDA = [
     '👋 *¡Gracias por comunicarte con Surtidora Lainez!*',
     '',
     'Ha sido un placer atenderte. Esperamos que la información proporcionada haya sido de utilidad.',

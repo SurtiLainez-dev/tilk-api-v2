@@ -53,8 +53,11 @@ export class WhatsappSaldosService {
 
     async consultar(manager: EntityManager, clienteId: string, cuenta: string) {
         if (!/^[a-z0-9][a-z0-9-]{0,39}$/i.test(cuenta)) return null;
-        const [venta] = await manager.query<Array<{ id: string; cod: string; saldo_actual: number }>>(`
-            SELECT id, cod, saldo_actual FROM ventas
+        const [venta] = await manager.query<Array<{
+            id: string; cod: string; saldo_actual: number; proxima_gestion: string | null;
+        }>>(`
+            SELECT id, cod, saldo_actual, DATE_FORMAT(proxima_gestion, '%d/%m/%Y') AS proxima_gestion
+            FROM ventas
             WHERE ${CUENTAS_PENDIENTES} AND cod = ?
             LIMIT 1
         `, [clienteId, cuenta]);
@@ -79,7 +82,7 @@ export class WhatsappSaldosService {
         const dinero = new Intl.NumberFormat('es-HN', { style: 'currency', currency: 'HNL' });
         const enMora = Number(mora.cuotas) > 0;
         const dias = Number(mora.dias);
-        return [
+        const mensaje = [
             `*Cuenta ${venta.cod}*`,
             `Saldo actual: ${dinero.format(Number(venta.saldo_actual))}`,
             `Mora: ${dinero.format(Number(mora.importe))}`,
@@ -87,6 +90,45 @@ export class WhatsappSaldosService {
             ...(pago ? [`Fecha de la cuota: ${pago.fecha}`] : []),
             `Estado: ${enMora ? 'En mora' : 'Al día'}`,
             `Días en mora: ${dias}`,
+            `Próxima gestión: ${venta.proxima_gestion ?? 'Sin fecha programada'}`,
         ].join('\n');
+        return { ventaId: String(venta.id), mensaje };
+    }
+
+    async programarPromesa(manager: EntityManager, clienteId: string, ventaId: string, dias: number) {
+        if (!Number.isInteger(dias) || dias < 1 || dias > 5) throw new RangeError('Días fuera de rango.');
+        const hoy = fechaHonduras().fecha;
+        const inicioMes = hoy.slice(0, 7) + '-01';
+
+        // Serializa el límite mensual aun cuando el titular use distintos números o cuentas.
+        const clientes = await manager.query('SELECT id FROM clientes WHERE id = ? FOR UPDATE', [clienteId]);
+        if (!clientes.length) return { estado: 'SIN_CUENTA' } as const;
+        const [venta] = await manager.query<Array<{ anterior: string | null; siguiente: string }>>(`
+            SELECT DATE_FORMAT(proxima_gestion, '%Y-%m-%d') AS anterior,
+                   DATE_FORMAT(DATE_ADD(GREATEST(COALESCE(proxima_gestion, ?), ?), INTERVAL ? DAY), '%Y-%m-%d') AS siguiente
+            FROM ventas WHERE ${CUENTAS_PENDIENTES} AND id = ? FOR UPDATE
+        `, [hoy, hoy, dias, clienteId, ventaId]);
+        if (!venta) return { estado: 'SIN_CUENTA' } as const;
+
+        const promesas = await manager.query(`
+            SELECT id FROM promesa_pagos
+            WHERE cliente_id = ? AND origen = 'WHATSAPP'
+              AND fecha_registro >= ? AND fecha_registro < DATE_ADD(?, INTERVAL 1 MONTH)
+            LIMIT 2 FOR UPDATE
+        `, [clienteId, inicioMes, inicioMes]);
+        if (promesas.length >= 2) return { estado: 'LIMITE' } as const;
+
+        await manager.query(`
+            UPDATE promesa_pagos SET estado = 'VENCIDA'
+            WHERE venta_id = ? AND estado = 'PENDIENTE' AND proxima_gestion < ?
+        `, [ventaId, hoy]);
+        await manager.query(`
+            INSERT INTO promesa_pagos
+                (venta_id, cliente_id, origen, fecha_anterior, proxima_gestion, fecha_registro, observacion_creador)
+            VALUES (?, ?, 'WHATSAPP', ?, ?, ?, ?)
+        `, [ventaId, clienteId, venta.anterior, venta.siguiente, hoy, `Plazo solicitado: ${dias} día(s).`]);
+        await manager.query('UPDATE ventas SET proxima_gestion = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+            [venta.siguiente, ventaId]);
+        return { estado: 'PROGRAMADA', fecha: venta.siguiente.split('-').reverse().join('/') } as const;
     }
 }

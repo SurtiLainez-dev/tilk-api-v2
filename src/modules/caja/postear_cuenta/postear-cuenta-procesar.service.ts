@@ -11,6 +11,7 @@ import { PostearCuentaLimiteCreditoService } from './postear-cuenta-limite-credi
 import { NotasCreditoAplicacionesService } from '../../notas-credito-clientes/notas-credito-aplicaciones.service.js';
 import { CajaRecibosWhatsappService } from '../caja-recibos-whatsapp.service.js';
 import { TelefonosClientesEntity } from '../../../database/entities/telefonos_clientes.entity.js';
+import { actualizarGestionAlPostear } from './promesa-pagos.js';
 
 export interface ProcesarPagoCuentaDto {
     operacion_id: string;
@@ -635,6 +636,8 @@ export class PostearCuentaProcesarService {
                 saldo_nuevo: this.dinero(saldoNuevo),
                 movimientos,
             });
+
+            await actualizarGestionAlPostear(manager, String(operacion.venta_id), userId, String(recibo.recibo_id));
 
             if (aplicaciones.length) {
                 await this.notasCredito.aplicar(manager, aplicaciones, String(operacion.venta_id),
