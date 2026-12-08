@@ -2,6 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
 import { fechaHonduras } from '../../../common/helpers/fecha.helper.js';
 
+const CUENTAS_POR_PAGINA = 40;
+const CUENTAS_PENDIENTES = 'cliente_id = ? AND estado IN (1, 2) AND saldo_actual > 0';
+
 @Injectable()
 export class WhatsappSaldosService {
     async clienteVerificado(manager: EntityManager, identidad: string, remitente: string): Promise<string | null> {
@@ -25,11 +28,34 @@ export class WhatsappSaldosService {
         return clientes.size === 1 ? [...clientes][0] : null;
     }
 
+    async listarPendientes(manager: EntityManager, clienteId: string, pagina: number) {
+        const filas = await manager.query<Array<{ cod: string; fecha: string | null }>>(`
+            SELECT cod, DATE_FORMAT(created_at, '%d/%m/%Y') AS fecha
+            FROM ventas
+            WHERE ${CUENTAS_PENDIENTES}
+            ORDER BY created_at DESC, id DESC
+            LIMIT ? OFFSET ?
+        `, [clienteId, CUENTAS_POR_PAGINA + 1, (pagina - 1) * CUENTAS_POR_PAGINA]);
+        if (!filas.length) return null;
+
+        const cuentas = filas.slice(0, CUENTAS_POR_PAGINA)
+            .map(({ cod, fecha }) => `• *${cod}* — ${fecha ?? 'Fecha no disponible'}`);
+        return [
+            '*Cuentas pendientes — número y fecha de creación*',
+            ...cuentas,
+            '',
+            'Escribe el número completo de la cuenta que deseas consultar.',
+            ...(filas.length > CUENTAS_POR_PAGINA ? [`Escribe *lista ${pagina + 1}* para ver más cuentas.`] : []),
+            ...(pagina > 1 ? [`Escribe *lista ${pagina - 1}* para regresar a la página anterior.`] : []),
+            '0. Cancelar',
+        ].join('\n');
+    }
+
     async consultar(manager: EntityManager, clienteId: string, cuenta: string) {
         if (!/^[a-z0-9][a-z0-9-]{0,39}$/i.test(cuenta)) return null;
         const [venta] = await manager.query<Array<{ id: string; cod: string; saldo_actual: number }>>(`
             SELECT id, cod, saldo_actual FROM ventas
-            WHERE cliente_id = ? AND cod = ?
+            WHERE ${CUENTAS_PENDIENTES} AND cod = ?
             LIMIT 1
         `, [clienteId, cuenta]);
         if (!venta) return null;

@@ -6,7 +6,7 @@ import { ChatwootService } from './services/chatwoot.service.js';
 import { WhatsappSaldosService } from './services/whatsapp-saldos.service.js';
 import { MENU_GARANTIAS, MENU_PRINCIPAL, navegarGarantias, type PasoGarantias } from './whatsapp-garantias.js';
 
-type Paso = 'INICIO' | 'IDENTIDAD' | 'CUENTA' | 'REINTENTO' | 'AGENTE' | 'DERIVADO' | PasoGarantias;
+type Paso = 'INICIO' | 'IDENTIDAD' | 'CUENTA' | 'REINTENTO' | 'AGENTE' | 'OPCIONES_SALDO' | 'DERIVADO' | PasoGarantias;
 type Sesion = {
     conversacion_id: string;
     ultimo_mensaje_id: string;
@@ -17,10 +17,10 @@ type Sesion = {
 };
 
 const PEDIR_IDENTIDAD = 'Para consultar el saldo, escribe tu número de identidad hondureña. Puedes escribirlo con o sin guiones.\n\n0. Cancelar';
-const PEDIR_CUENTA = 'Ahora escribe el código de la cuenta que deseas consultar.\n\n0. Cancelar';
 const SIN_COINCIDENCIA = 'No encontramos una cuenta que coincida con los datos y el número de WhatsApp de esta conversación.';
 const MENU_REINTENTO = '1. Volver a intentar\n0. Cancelar';
 const MENU_AGENTE = 'Llegaste al límite de tres intentos.\n2. Hablar con un agente\n0. Salir';
+const OPCIONES_SALDO = '¿Qué deseas hacer ahora?\n1. Volver al menú principal\n2. Hablar con un asesor de Cobros\n0. Salir';
 
 function objeto(value: unknown): Record<string, unknown> {
     return value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -113,14 +113,22 @@ export class WhatsappService {
                 return MENU_PRINCIPAL;
             case 'DERIVADO':
                 return null;
+            case 'OPCIONES_SALDO':
             case 'AGENTE':
                 if (texto === '2') {
                     await this.chatwoot.derivarConsultaSaldo(conversacion);
                     sesion.paso = 'DERIVADO';
                     return 'Dejamos tu solicitud en esta conversación para que un agente pueda ayudarte.';
                 }
-                if (texto === '0') return 'Consulta finalizada. Si necesitas ayuda, responde 2 para hablar con un agente.';
-                return MENU_AGENTE;
+                if (texto === '0') {
+                    sesion.paso = 'FINALIZADO';
+                    return 'Gracias por comunicarte con Surtidora Lainez. Hasta pronto.';
+                }
+                if (sesion.paso === 'OPCIONES_SALDO' && texto === '1') {
+                    sesion.paso = 'INICIO';
+                    return MENU_PRINCIPAL;
+                }
+                return sesion.paso === 'AGENTE' ? MENU_AGENTE : OPCIONES_SALDO;
             case 'INICIO':
                 if (texto === '1') {
                     sesion.paso = 'MENU_GARANTIAS';
@@ -143,18 +151,34 @@ export class WhatsappService {
         }
         if (sesion.paso === 'IDENTIDAD') {
             sesion.cliente_id = await this.saldos.clienteVerificado(manager, texto, remitente);
-            sesion.paso = 'CUENTA';
-            return PEDIR_CUENTA;
+            if (sesion.cliente_id) {
+                const cuentas = await this.saldos.listarPendientes(manager, sesion.cliente_id, 1);
+                if (cuentas) {
+                    sesion.paso = 'CUENTA';
+                    return cuentas;
+                }
+                sesion.cliente_id = null;
+                sesion.intentos = 0;
+                sesion.paso = 'OPCIONES_SALDO';
+                return 'No tienes cuentas pendientes con saldo.\n\n' + OPCIONES_SALDO;
+            }
         }
 
-        const saldo = sesion.cliente_id ? await this.saldos.consultar(manager, sesion.cliente_id, texto) : null;
+        if (sesion.paso === 'CUENTA' && sesion.cliente_id) {
+            const pagina = /^lista ([1-9]\d{0,5})$/i.exec(texto);
+            if (pagina) {
+                const cuentas = await this.saldos.listarPendientes(manager, sesion.cliente_id, Number(pagina[1]));
+                return cuentas ?? 'No hay cuentas en esa página. Escribe *lista 1* o el número de tu cuenta.';
+            }
+            const saldo = await this.saldos.consultar(manager, sesion.cliente_id, texto);
+            if (saldo) {
+                sesion.cliente_id = null;
+                sesion.paso = 'OPCIONES_SALDO';
+                sesion.intentos = 0;
+                return saldo + '\n\n' + OPCIONES_SALDO;
+            }
+        }
         sesion.cliente_id = null;
-        if (saldo) {
-            sesion.paso = 'INICIO';
-            sesion.intentos = 0;
-            return saldo + '\n\nResponde 4 para consultar otra cuenta.';
-        }
-
         sesion.intentos++;
         sesion.paso = sesion.intentos >= 3 ? 'AGENTE' : 'REINTENTO';
         return SIN_COINCIDENCIA + '\n\n' + (sesion.paso === 'AGENTE' ? MENU_AGENTE : MENU_REINTENTO);
