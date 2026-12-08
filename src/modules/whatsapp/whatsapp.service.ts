@@ -18,7 +18,7 @@ type Sesion = {
     minutos: number;
 };
 
-const PEDIR_IDENTIDAD = 'Para consultar el saldo, escribe tu número de identidad hondureña. Puedes escribirlo con o sin guiones.\n\n0. Cancelar';
+const PEDIR_IDENTIDAD = 'Para consultar el saldo, escribe los 13 dígitos de tu identidad hondureña, sin guiones ni espacios.\n\n0. Cancelar';
 const SIN_COINCIDENCIA = 'No encontramos una cuenta que coincida con los datos y el número de WhatsApp de esta conversación.';
 const MENU_REINTENTO = '1. Volver a intentar\n0. Cancelar';
 const MENU_AGENTE = 'Llegaste al límite de tres intentos.\n*2* Hablar con un agente\n*3* Salir';
@@ -185,6 +185,7 @@ export class WhatsappService {
             return PEDIR_IDENTIDAD;
         }
         if (sesion.paso === 'IDENTIDAD') {
+            if (!/^\d{13}$/.test(texto)) return PEDIR_IDENTIDAD;
             sesion.cliente_id = await this.saldos.clienteVerificado(manager, texto, remitente);
             if (sesion.cliente_id) {
                 const cuentas = await this.saldos.listarPendientes(manager, sesion.cliente_id, 1);
