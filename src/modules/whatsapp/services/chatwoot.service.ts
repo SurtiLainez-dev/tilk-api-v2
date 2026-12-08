@@ -138,6 +138,21 @@ export class ChatwootService {
         await this.request(ruta, 'POST', { status: 'resolved' });
     }
 
+    async derivarConsultaPrecio(conversacion: number, ciudad: string) {
+        const ruta = `/api/v1/accounts/${this.obtenerAccountId()}/conversations/${conversacion}`;
+        const equipo = Number(this.configService.get<string>('CHATWOOT_PRECIOS_TEAM_ID'));
+        if (Number.isSafeInteger(equipo) && equipo > 0) {
+            await this.request(ruta + '/assignments', 'POST', { team_id: equipo });
+        }
+        await this.request(ruta + '/toggle_status', 'POST', { status: 'open' });
+        await this.request(ruta + '/messages', 'POST', {
+            content: `Consulta de precio de un artículo. Ciudad indicada: ${ciudad}.`,
+            private: true,
+            message_type: 'outgoing',
+            content_type: 'text',
+        });
+    }
+
     async derivarConsultaSaldo(conversacion: number) {
         const ruta = `/api/v1/accounts/${this.obtenerAccountId()}/conversations/${conversacion}`;
         const equipo = Number(this.configService.get<string>('CHATWOOT_SALDOS_TEAM_ID'));

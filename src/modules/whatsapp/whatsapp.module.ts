@@ -9,6 +9,7 @@ import { ChatwootService } from './services/chatwoot.service.js';
 import { WhatsappClientesService } from './services/whatsapp-clientes.service.js';
 import { WhatsappSaldosService } from './services/whatsapp-saldos.service.js';
 import { WhatsappAuthGuard } from './guards/whatsapp-auth.guard.js';
+import { DepositosWhatsappModule } from '../web-publica/depositos-whatsapp.module.js';
 
 import {
     Clientes,
@@ -22,6 +23,7 @@ import {
 @Module({
     imports: [
         ConfigModule,
+        DepositosWhatsappModule,
         TypeOrmModule.forFeature([
             Clientes,
             VentasEntity,

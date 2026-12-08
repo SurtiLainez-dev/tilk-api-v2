@@ -4,10 +4,12 @@ import { createHash } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { ChatwootService } from './services/chatwoot.service.js';
 import { WhatsappSaldosService } from './services/whatsapp-saldos.service.js';
-import { DESPEDIDA, MENU_GARANTIAS, MENU_PRINCIPAL, navegarGarantias, type PasoGarantias } from './whatsapp-garantias.js';
+import { DESPEDIDA, MENU_PRINCIPAL, navegarGarantias, type PasoGarantias } from './whatsapp-garantias.js';
+import { DepositosWhatsappService } from '../web-publica/depositos-whatsapp.service.js';
 
 type Paso = 'INICIO' | 'IDENTIDAD' | 'CUENTA' | 'REINTENTO' | 'AGENTE' | 'OPCIONES_SALDO'
-    | 'PROMESA_DIAS' | 'LIMITE_PROMESA' | 'DERIVADO' | PasoGarantias;
+    | 'PROMESA_DIAS' | 'LIMITE_PROMESA' | 'DERIVADO' | 'DEPOSITO_AVISO' | 'DEPOSITO_ID' | 'PRECIO_CIUDAD'
+    | 'FIN_TRAMITE' | PasoGarantias;
 type Sesion = {
     conversacion_id: string;
     ultimo_mensaje_id: string;
@@ -25,6 +27,12 @@ const MENU_AGENTE = 'Llegaste al límite de tres intentos.\n*2* Hablar con un ag
 const OPCIONES_SALDO = '¿Qué deseas hacer ahora?\n*1* Volver al menú principal\n*2* Hablar con un asesor de Cobros\n*3* Salir';
 const PEDIR_DIAS = '¿En cuántos días deseas programar tu promesa de pago? Escribe un número del 1 al 5.\n\n*0* Cancelar';
 const LIMITE_PROMESA = 'Ya programaste dos promesas de pago por WhatsApp este mes.\n\n*2* Hablar con un asesor de Cobros\n*3* Salir';
+const CERRAR_TRAMITE = '\n\n*1* Volver al menú principal\n*0* Salir';
+const AVISO_DEPOSITO = 'Si pagaste por banca en línea o mediante un Agente Atlántida directamente a tu cuenta de TILK, el pago se aplica automáticamente. Puedes revisar tus saldos desde el menú principal.\n\nSi necesitas enviar un comprobante para revisión, responde *2* para continuar.' + CERRAR_TRAMITE;
+const IDENTIDAD_DEPOSITO = 'Escribe los 13 dígitos de tu identidad hondureña, sin guiones ni espacios.' + CERRAR_TRAMITE;
+const CIUDADES = ['Trujillo', 'Tocoa', 'Bonito Oriental', 'Sabá', 'San Esteban', 'Catacamas', 'Juticalpa'];
+const ELEGIR_CIUDAD = '¿Desde qué ciudad nos escribes? Responde con el número o nombre de tu ciudad.\n\n'
+    + CIUDADES.map((ciudad, i) => `*${i + 1}* ${ciudad}`).join('\n') + '\n\n*0* Volver al menú principal';
 
 function objeto(value: unknown): Record<string, unknown> {
     return value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -37,6 +45,7 @@ export class WhatsappService {
         private readonly config: ConfigService,
         private readonly chatwoot: ChatwootService,
         private readonly saldos: WhatsappSaldosService,
+        private readonly depositos: DepositosWhatsappService,
     ) {}
 
     async procesarWebhook(payload: Record<string, unknown>) {
@@ -66,7 +75,7 @@ export class WhatsappService {
         if (!texto || texto.length > 100) return recibido;
         const clave = createHash('sha256').update(`${cuenta}:${bandeja}:${remitente}`).digest('hex');
         const resolver = await this.db.transaction(async manager => {
-            if (texto === '4' || texto === '1') {
+            if (/^[1-4]$/.test(texto)) {
                 await manager.query('INSERT IGNORE INTO consultas_saldo_whatsapp (remitente_hash) VALUES (?)', [clave]);
             }
             const [sesion] = await manager.query<Sesion[]>(`
@@ -110,6 +119,54 @@ export class WhatsappService {
 
     private async responder(manager: EntityManager, sesion: Sesion, texto: string, remitente: string, conversacion: number) {
         switch (sesion.paso) {
+            case 'FIN_TRAMITE':
+            case 'DEPOSITO_AVISO':
+            case 'DEPOSITO_ID':
+                if (texto === '0') {
+                    sesion.paso = 'FINALIZADO';
+                    return DESPEDIDA;
+                }
+                if (texto === '1') {
+                    sesion.paso = 'INICIO';
+                    return MENU_PRINCIPAL;
+                }
+                if (sesion.paso === 'FIN_TRAMITE') return 'Elige una opción.' + CERRAR_TRAMITE;
+                if (sesion.paso === 'DEPOSITO_AVISO') {
+                    if (texto !== '2') return AVISO_DEPOSITO;
+                    sesion.paso = 'DEPOSITO_ID';
+                    sesion.intentos = 0;
+                    return IDENTIDAD_DEPOSITO;
+                }
+                if (!/^\d{13}$/.test(texto)) return IDENTIDAD_DEPOSITO;
+                {
+                    const cliente = await this.saldos.clienteVerificado(manager, texto, remitente);
+                    if (!cliente) {
+                        sesion.intentos++;
+                        if (sesion.intentos >= 3) {
+                            sesion.paso = 'AGENTE';
+                            return SIN_COINCIDENCIA + '\n\n' + MENU_AGENTE;
+                        }
+                        return SIN_COINCIDENCIA + '\n\n' + IDENTIDAD_DEPOSITO;
+                    }
+                    const enlace = await this.depositos.crearEnlace(manager, cliente);
+                    sesion.paso = 'FIN_TRAMITE';
+                    sesion.intentos = 0;
+                    return `El sistema generó este enlace para que envíes tu comprobante. Tienes *20 minutos* para usarlo.\n\n${enlace}` + CERRAR_TRAMITE;
+                }
+            case 'PRECIO_CIUDAD': {
+                if (texto === '0') {
+                    sesion.paso = 'INICIO';
+                    return MENU_PRINCIPAL;
+                }
+                const normalizar = (nombre: string) => nombre.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+                const ciudad = /^[1-7]$/.test(texto)
+                    ? CIUDADES[Number(texto) - 1]
+                    : CIUDADES.find(nombre => normalizar(nombre) === normalizar(texto));
+                if (!ciudad) return ELEGIR_CIUDAD;
+                await this.chatwoot.derivarConsultaPrecio(conversacion, ciudad);
+                sesion.paso = 'DERIVADO';
+                return 'Gracias. En un momento un agente será asignado a esta conversación para atender tu consulta de precio.';
+            }
             case 'MENU_GARANTIAS':
             case 'CREAR_GARANTIA':
             case 'CONSULTA_FICHA': {
@@ -165,8 +222,16 @@ export class WhatsappService {
             }
             case 'INICIO':
                 if (texto === '1') {
-                    sesion.paso = 'MENU_GARANTIAS';
-                    return MENU_GARANTIAS;
+                    sesion.paso = 'FIN_TRAMITE';
+                    return 'Para agilizar tu atención, puedes crear tu ficha de garantía desde este enlace:\n\nhttps://surtilainez.com/utilidades/garantias/nueva' + CERRAR_TRAMITE;
+                }
+                if (texto === '2') {
+                    sesion.paso = 'DEPOSITO_AVISO';
+                    return AVISO_DEPOSITO;
+                }
+                if (texto === '3') {
+                    sesion.paso = 'PRECIO_CIUDAD';
+                    return ELEGIR_CIUDAD;
                 }
                 if (texto !== '4') return null;
                 sesion.paso = 'IDENTIDAD';
