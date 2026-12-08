@@ -401,32 +401,15 @@
 
 <div class="separador"></div>
 
-<!-- VERIFICACIÓN QR -->
-
-<!--<div class="qr">-->
-
-<!--    <div class="seccion-titulo">-->
-<!--        VERIFICACIÓN DEL DOCUMENTO-->
-<!--    </div>-->
-
-<!--    <img-->
-<!--            src="{{QR_IMAGEN}}"-->
-<!--            alt="Código QR de verificación"-->
-<!--    >-->
-
-<!--    <div class="qr-texto">-->
-<!--        Escanee este código QR para verificar-->
-<!--        la autenticidad y originalidad del-->
-<!--        comprobante.-->
-<!--    </div>-->
-
-<!--    <div class="qr-token">-->
-<!--        {{QR_TOKEN}}-->
-<!--    </div>-->
-
-<!--</div>-->
-
-<!--<div class="separador"></div>-->
+<!-- QR_INICIO -->
+<div class="qr">
+    <div class="seccion-titulo">VERIFICACIÓN DEL DOCUMENTO</div>
+    <img src="{{QR_IMAGEN}}" alt="Código QR de verificación" data-documento-qr="true">
+    <div class="qr-texto">Escanee este código QR para verificar la autenticidad del comprobante.</div>
+    <div class="qr-token">{{QR_TOKEN}}</div>
+</div>
+<div class="separador"></div>
+<!-- QR_FIN -->
 
 <!-- PIE DEL DOCUMENTO -->
 
