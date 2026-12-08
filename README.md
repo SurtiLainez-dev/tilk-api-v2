@@ -184,3 +184,140 @@ Nuxt consume las rutas de `/api/web` mediante el puerto 3100 publicado en
 La aplicación utiliza la configuración existente de DigitalOcean Spaces. Las
 evidencias quedan privadas y se guardan en `ficha_garantia_archivos` al enviar
 la ficha. Los QR de recibos impresos conservan la ruta `/surti/qr/:token`.
+
+## Certificados de dispositivos en NestJS
+
+El módulo usa las tablas existentes `dispositivos`, `dispositivo_users`,
+`dispositivo_solicitudes`, `dispositivo_eventos`, `dispositivo_inscripciones`
+y `dispositivo_certificados`. Reutiliza los dispositivos, enlaces e historial
+existentes en la misma base de datos.
+
+Para habilitar el firmador interno en pruebas, configura
+`TILK_SIGNER_CA_DIR=/app/tilk-signer-ca` en el entorno de NestJS y monta un
+volumen persistente y privado en esa ruta. El usuario del contenedor necesita
+permiso de escritura sobre el directorio. En la primera emisión, NestJS crea
+`tilk-ca.pem` y lo reutiliza en las siguientes. Este archivo contiene la clave
+privada de la autoridad y debe quedar fuera del repositorio y de las rutas
+públicas. Conserva el volumen al reconstruir o reemplazar el contenedor.
+
+El navegador envía el CSR al mismo backend. NestJS verifica su firma y emite
+un certificado de cliente vinculado al UUID del dispositivo. Si la emisión
+falla, el enlace queda disponible hasta su vencimiento.
+
+## Inscripción de navegadores por enlace
+
+1. En una base de pruebas, ejecuta `src/database/sql/inscripcion-navegadores.sql`.
+2. En NestJS, configura `TILK_BROWSER_ORIGINS` con los orígenes exactos de
+   Nuxt separados por comas, sin barra final. El dominio de acceso debe usar
+   HTTPS de confianza. Para desarrollo en la misma computadora,
+   `http://localhost:3000` también funciona.
+3. En Nuxt, configura `NUXT_TILK_APP_ORIGIN` con ese mismo origen,
+   `NUXT_PUBLIC_API2_BASE` con la URL de NestJS que usa el navegador
+   y `NUXT_PUBLIC_TILK_BROWSER_ENROLLMENT=true`. El usuario 2 abre
+   **Administración → Dispositivos → detalle → Inscripción**. Elige una cuenta con acceso permitido en ese equipo y usa **Generar enlace** y **Copiar
+   enlace**. El enlace existente se puede pegar si el portapapeles automático
+   está bloqueado. El enlace vence a los 15 minutos y se acepta una sola vez.
+4. El usuario abre el enlace en el navegador que usará, inicia sesión en el
+   formulario de inscripción y solicita acceso. La clave privada de Web Crypto
+   se guarda en IndexedDB como no exportable. El administrador pulsa
+   **Recargar** y **Autorizar** en ese equipo. En otro navegador, origen o
+   perfil nuevo se necesita una inscripción nueva.
+5. Antes de exigir la inscripción, registra y aprueba primero el navegador
+   del usuario 2. Configura `TILK_BROWSER_PROOF_SECRET` en NestJS y
+   `NUXT_TILK_BROWSER_PROOF_SECRET` en Nuxt con el mismo secreto aleatorio de
+   al menos 32 caracteres. En Nuxt, configura `NUXT_TILK_BROWSER_PROOF_API_BASE`
+   con la URL interna de NestJS incluyendo el prefijo /api.
+6. Para exigir la prueba, activa `TILK_BROWSER_ACCESS_REQUIRED=true` en NestJS
+   y `NUXT_PUBLIC_TILK_BROWSER_ACCESS_REQUIRED=true` en Nuxt durante el mismo
+   despliegue. Reinicia los servicios. Inicia sesión de nuevo en el navegador
+   aprobado. Comprueba el rechazo en un navegador sin registrar y después de
+   revocar una inscripción. Cerrar sesión o cambiar de navegador exige iniciar
+   sesión de nuevo. Las sesiones anteriores al despliegue deben renovarse
+   mediante un nuevo inicio de sesión.
+
+El control cubre el login y la renovación de Nuxt y las rutas autenticadas de
+NestJS. Los endpoints directos de Laravel conservan su propia autenticación.
+Antes de exigir este control a todo el ERP, deben restringirse los accesos
+directos a Laravel y migrarse o protegerse sus consumidores. La prueba de
+navegador demuestra posesión de la clave creada en ese perfil y requiere
+aprobación administrativa. No certifica la propiedad física del equipo.
+# Acceso al portal por certificado de dispositivo
+
+En el portal HTTPS, Nginx solicita el certificado al navegador y verifica que
+pertenezca a la CA de dispositivos. NestJS comprueba en MySQL la huella SHA-256,
+la vigencia, la revocación y el estado autorizado del equipo. El login conserva
+la autenticación de usuario existente. La excepción local aplica a Nuxt en
+modo desarrollo, accedido directamente desde loopback.
+
+Para reutilizar los certificados existentes con la BD compartida, instala
+**solo el certificado público** de la CA que los emitió en el servidor que
+termina HTTPS. Extrae el certificado público del firmador de pruebas:
+
+```bash
+sudo openssl x509 -in /var/lib/tilk-signer-test/tilk-ca.pem \
+  -out /etc/nginx/tilk-dispositivos-ca.crt
+```
+
+Si Nginx está en otro host, exporta a un archivo con extensión `.crt` y
+transfiere solo ese archivo. El PEM original contiene también la clave privada.
+Para nuevas emisiones desde producción, el firmador necesita su propia CA
+persistente o acceso controlado al firmador existente. Si usas una CA nueva,
+configura la confianza en ambas CA públicas durante la transición.
+
+Configura dos secretos aleatorios distintos de al menos 32 caracteres (por
+ejemplo, genera cada uno con `openssl rand -hex 32`). El secreto de Nest
+`TILK_DEVICE_ACCESS_PROXY_SECRET` se usa únicamente en el subrequest de Nginx.
+El secreto de Nitro `NUXT_TILK_DEVICE_ACCESS_PROXY_SECRET` se envía únicamente
+al upstream Nuxt en ubicaciones ya autorizadas. Guarda los valores reales en
+configuración privada del servidor.
+
+En el vhost HTTPS que recibe directamente la conexión del navegador:
+
+```nginx
+ssl_client_certificate /etc/nginx/tilk-dispositivos-ca.crt;
+ssl_verify_client optional;
+error_page 495 =403 /dispositivo-no-registrado;
+
+location = /_tilk/verificar-dispositivo {
+    internal;
+    proxy_pass http://127.0.0.1:3100/api/dispositivos/acceso;
+    proxy_method GET;
+    proxy_pass_request_body off;
+    proxy_pass_request_headers off;
+    proxy_set_header Content-Length "";
+    proxy_set_header X-Tilk-Acceso-Proxy "SECRETO_NEST";
+    proxy_set_header X-Tilk-Cert-Verificado $ssl_client_verify;
+    proxy_set_header X-Tilk-Cert-Cliente $ssl_client_escaped_cert;
+}
+```
+
+Usa el upstream Nest real del entorno (`3101` para la API de pruebas en el host
+descrito). Si el proxy y Nest están en hosts diferentes, usa un canal privado
+cifrado. Si un CDN termina TLS antes de Nginx, aplica mTLS en el punto que
+recibe el certificado del navegador o configura acceso directo al proxy.
+
+En las ubicaciones existentes del portal privado y de la API de sesión de
+Nuxt agrega, al mismo nivel de sus otros `proxy_set_header`:
+
+```nginx
+auth_request /_tilk/verificar-dispositivo;
+proxy_set_header X-Tilk-Acceso-Portal "SECRETO_NITRO";
+proxy_cache off;
+```
+
+Para ubicaciones que sirven páginas privadas, agrega además
+`error_page 403 =303 /dispositivo-no-registrado;`. Conserva sin
+`auth_request` la ruta `/dispositivo-no-registrado`, los recursos estáticos de
+Nuxt, las rutas públicas existentes y la inscripción por enlace. Si la
+ubicación actual `/` incluye todo, separa esas ubicaciones públicas antes
+de protegerla. Protege también `/api/dispositivo/acceso` y las rutas privadas
+de API del portal en sus respectivos vhosts, incluso si tienen ubicaciones
+propias. Mantén los procesos de origen accesibles únicamente por loopback o
+red privada. En cualquier ubicación pública que haga proxy a Nuxt, elimina
+el encabezado de entrada con `proxy_set_header X-Tilk-Acceso-Portal "";`.
+Recarga también el proceso Nuxt con su secreto de entorno al desplegar.
+
+Antes de aplicar a producción, valida la configuración con `sudo nginx -t`
+y prueba en el vhost de pruebas un equipo ya inscrito, otro sin certificado
+y un certificado revocado de un equipo de prueba. Comprueba el acceso directo
+al login, el POST de sesión y la inscripción desde un equipo nuevo.
