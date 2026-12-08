@@ -3,6 +3,7 @@ import { EntityManager } from 'typeorm';
 import { PostearCuentaDirectrizService } from '../postear_cuenta/postear-cuenta-directriz.service.js';
 import { PostearCuentaMontoLetrasService } from '../postear_cuenta/postear-cuenta-monto-letras.service.js';
 import { fechaHonduras } from '../../../common/helpers/fecha.helper.js';
+import { VerificarDocumentosQrService } from '../../auth-documentos/verificar-documentos-qr.service.js';
 
 export interface CrearReciboAnticipo {
     user_id: string;
@@ -19,6 +20,7 @@ export class CajaAnticiposRecibosService {
     constructor(
         private readonly directrizService: PostearCuentaDirectrizService,
         private readonly montoLetrasService: PostearCuentaMontoLetrasService,
+        private readonly qr: VerificarDocumentosQrService,
     ) {}
 
     async crearRecibo(manager: EntityManager, datos: CrearReciboAnticipo) {
@@ -83,6 +85,14 @@ export class CajaAnticiposRecibosService {
         }
 
         const reciboId = String(resultado.insertId);
+
+        await this.qr.registrar(manager, {
+            url_verificacion: `cajas/recibos/usuario=SURTI-CREDITOS/recibo=${codigo}/`,
+            referencia: codigo,
+            detalle: `RECIBO DE ANTICIPO POR UN TOTAL DE L. ${Number(total).toFixed(2)}`,
+            tipo: 'RECIBO_POSTEO',
+            autor: datos.user_id,
+        });
 
         // Actualizar contador después de guardar el recibo.
         await this.directrizService.actualizarContador(manager, directriz);

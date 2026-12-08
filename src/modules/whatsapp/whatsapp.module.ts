@@ -7,6 +7,7 @@ import { WhatsappController } from './whatsapp.controller.js';
 import { WhatsappService } from './whatsapp.service.js';
 import { ChatwootService } from './services/chatwoot.service.js';
 import { WhatsappClientesService } from './services/whatsapp-clientes.service.js';
+import { WhatsappSaldosService } from './services/whatsapp-saldos.service.js';
 import { WhatsappAuthGuard } from './guards/whatsapp-auth.guard.js';
 
 import {
@@ -32,6 +33,7 @@ import {
     ],
     controllers: [WhatsappController],
     providers: [
+        WhatsappSaldosService,
         WhatsappService,
         ChatwootService,
         WhatsappClientesService,

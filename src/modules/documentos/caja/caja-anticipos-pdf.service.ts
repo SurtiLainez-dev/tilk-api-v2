@@ -2,6 +2,7 @@ import { Injectable, Logger, BadRequestException, NotFoundException, ConflictExc
 import { DataSource } from 'typeorm';
 import puppeteer from 'puppeteer';
 import QRCode from 'qrcode';
+import { urlQrRecibo } from '../../../common/helpers/recibo-qr.helper.js';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fechaHonduras } from '../../../common/helpers/fecha.helper.js';
@@ -271,9 +272,7 @@ export class CajaAnticiposPdfService {
             if (qrToken) {
                 paso = 'GENERAR_QR';
 
-                const urlVerificacion =
-                    'https://surtilainez.com/surti/qr/' +
-                    encodeURIComponent(qrToken);
+                const urlVerificacion = urlQrRecibo(qrToken);
 
                 qrImagen = await QRCode.toDataURL(urlVerificacion, {
                     width: 300,
