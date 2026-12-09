@@ -669,11 +669,18 @@ export class PostearCuentaProcesarService {
 
             // 14. Actualizar límite de crédito.
 
-            await this.limitesCredito.actualizarPorAbono(
-                manager,
-                String(operacion.venta_id),
-                this.dinero(capitalAbonado),
-            );
+            try {
+                await this.limitesCredito.actualizarPorAbono(
+                    manager,
+                    String(operacion.venta_id),
+                    this.dinero(capitalAbonado),
+                );
+            } catch (error) {
+                if (!(error instanceof ConflictException)) throw error;
+                this.logger.warn(
+                    `Recibo ${recibo.codigo}: límite de crédito pendiente de conciliación. ${error.message}`,
+                );
+            }
 
             // 15. Respuesta pública.
             // No exponer IDs internos.
