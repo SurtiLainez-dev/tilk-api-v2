@@ -1,3 +1,4 @@
+import { CobrosModule } from './modules/cobros/cobros.module.js';
 import { WebPublicaModule } from './modules/web-publica/web-publica.module.js';
 import { PoliticasGarantiaModule } from './modules/politicas-garantia/politicas-garantia.module.js';
 import { Module } from '@nestjs/common';
@@ -54,6 +55,7 @@ import { TraspasosModule } from './modules/traspasos/traspasos.module.js';
     CuentasModule,
     DocumentosModule,
     WhatsappModule,
+    CobrosModule,
 
     // VENTA DE CONTADO
     ClientesModule,

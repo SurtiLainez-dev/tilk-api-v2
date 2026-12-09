@@ -1,4 +1,5 @@
 import {
+    BadRequestException,
     Injectable,
     Logger,
     ServiceUnavailableException,
@@ -136,6 +137,27 @@ export class ChatwootService {
     async resolverConversacion(conversacion: number) {
         const ruta = `/api/v1/accounts/${this.obtenerAccountId()}/conversations/${conversacion}/toggle_status`;
         await this.request(ruta, 'POST', { status: 'resolved' });
+    }
+
+    async enviarCobro(numero: string, contenido: string) {
+        const cuenta = this.obtenerAccountId();
+        const bandeja = Number(this.configService.get('CHATWOOT_WHATSAPP_INBOX_ID'));
+        const base = `/api/v1/accounts/${cuenta}`;
+        const { payload: contactos } = await this.request<{ payload: ContactoChatwoot[] }>(
+            `${base}/contacts/search?q=${encodeURIComponent(numero)}`,
+        );
+        const contacto = contactos.find(item => item.phone_number === numero && !item.blocked);
+        if (!contacto) throw new BadRequestException('El número no tiene una conversación disponible en WhatsApp.');
+        const { payload: conversaciones } = await this.request<{ payload: Array<ConversacionChatwoot & { can_reply?: boolean }> }>(
+            `${base}/contacts/${contacto.id}/conversations`,
+        );
+        const conversacion = conversaciones.find(item => item.inbox_id === bandeja && item.can_reply === true);
+        if (!conversacion) throw new BadRequestException('WhatsApp requiere una plantilla aprobada fuera de la ventana de atención.');
+        const mensaje = await this.enviarMensaje(conversacion.id, contenido);
+        if (!mensaje.id || mensaje.status === 'failed') {
+            throw new ServiceUnavailableException('Chatwoot no confirmó el envío del mensaje.');
+        }
+        return { cuenta, conversacion: conversacion.id, mensaje: mensaje.id };
     }
 
     async derivarConsultaPrecio(conversacion: number, ciudad: string) {
