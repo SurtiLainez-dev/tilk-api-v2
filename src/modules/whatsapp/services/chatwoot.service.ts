@@ -174,6 +174,7 @@ export class ChatwootService {
         codigo: string;
         monto: string;
         sufijo: string;
+        asignarNotificaciones?: boolean;
     }) {
         const inboxId = Number(this.configService.get('CHATWOOT_WHATSAPP_INBOX_ID'));
         if (!Number.isSafeInteger(inboxId) || inboxId <= 0) {
@@ -240,12 +241,13 @@ export class ChatwootService {
                 contact_id: contacto.id,
             });
 
+        const contenido = cuerpo.replace(/\{\{([12])\}\}/g, (_variable, posicion) => posicion === '1' ? recibo.monto : recibo.codigo);
         const mensaje = await this.request<{ id?: number; status?: string }>(
             `${base}/conversations/${conversacion.id}/messages`, 'POST', {
                 message_type: 'outgoing',
                 private: false,
                 content_type: 'text',
-                content: cuerpo.replace(/\{\{([12])\}\}/g, (_variable, posicion) => posicion === '1' ? recibo.monto : recibo.codigo),
+                content: contenido,
                 template_params: {
                     name: plantilla.name,
                     category: 'UTILITY',
@@ -260,6 +262,23 @@ export class ChatwootService {
         if (!mensaje.id || mensaje.status === 'failed') {
             throw new ServiceUnavailableException('Chatwoot no confirmó la recepción del mensaje.');
         }
-        return { mensaje_id: mensaje.id };
+        let agenteId: number | null = null;
+        let errorAsignacion: string | null = null;
+        if (recibo.asignarNotificaciones) {
+            try {
+                const agentes = await this.request<Array<{ id: number; email: string }>>(`${base}/agents`);
+                const agente = agentes.find(item => item.email?.toLowerCase() === 'notificaciones@surtilainez.com');
+                if (!agente) throw new Error('Agente de notificaciones ausente.');
+                await this.request(`${base}/conversations/${conversacion.id}/assignments`, 'POST', { assignee_id: agente.id });
+                agenteId = agente.id;
+            } catch {
+                errorAsignacion = 'Chatwoot aceptó el mensaje, pero no confirmó la asignación al agente de notificaciones.';
+                this.logger.warn(`Asignación de notificación sin confirmar. Conversación=${conversacion.id}`);
+            }
+        }
+        return {
+            mensaje_id: mensaje.id, conversacion_id: conversacion.id, cuenta_id: this.obtenerAccountId(),
+            idioma: plantilla.language, contenido, agente_id: agenteId, error_asignacion: errorAsignacion,
+        };
     }
 }

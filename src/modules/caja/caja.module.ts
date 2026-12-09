@@ -1,3 +1,4 @@
+import { NotificacionesSalientesController } from './notificaciones-salientes.controller.js';
 import { Module, forwardRef } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
@@ -118,6 +119,7 @@ import { CajaEgresosOtroDiaService } from './egreso/caja-egresos-otro-dia.servic
 
     controllers: [
         CajaController,
+        NotificacionesSalientesController,
         CajasHoyController,
         FormasPagoController,
         CajaEgresosController,
