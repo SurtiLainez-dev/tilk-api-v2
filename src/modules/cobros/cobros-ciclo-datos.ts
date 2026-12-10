@@ -46,7 +46,7 @@ export async function cuentasCiclo(manager: EntityManager, id: string, hoy: stri
 
 export async function aperturaCiclo(manager: EntityManager, id: string, hoy: string, fin: string) {
     const cuentas = await cuentasCiclo(manager, id, hoy);
-    const cuotas = await manager.query<Array<{
+    const obligacionesParaMora = await manager.query<Array<{
         id: string; venta_id: string; segmento_id: string | null; fecha_pago: string;
         saldo: string; capital: string; mora: string; dias_inicio: number; dias_fin: number;
         gracia: number; tasa_mora: number; is_mora: number; is_cobro_mora: number;
@@ -62,6 +62,7 @@ export async function aperturaCiclo(manager: EntityManager, id: string, hoy: str
           AND pc.estado IN (1,2) AND pc.saldo_actual>0 AND pc.fecha_pago<=?
         ORDER BY v.id, pc.fecha_pago, pc.id
     `, [hoy, fin, id, fin]);
+    const cuotas = obligacionesParaMora.filter(c => c.fecha_pago >= hoy && c.fecha_pago <= fin);
     const centavos = (valor: unknown) => Math.round(Number(valor) * 100);
     const sumar = (valores: unknown[]) => valores.reduce<number>((a, b) => a + centavos(b), 0) / 100;
     const capital = sumar(cuentas.map(c => c.capital_detalle));
@@ -70,7 +71,7 @@ export async function aperturaCiclo(manager: EntityManager, id: string, hoy: str
     let recargosRegistrados = 0;
     let recargosNuevos = 0;
     let recargosNuevosAlDia = 0;
-    for (const cuota of cuotas) {
+    for (const cuota of obligacionesParaMora) {
         recargosRegistrados += centavos(cuota.mora);
         const dias = Number(cuota.dias_fin) - Number(cuota.dias_inicio);
         if (dias <= 0 || Number(cuota.is_cobro_mora) !== 1) continue;
@@ -84,9 +85,9 @@ export async function aperturaCiclo(manager: EntityManager, id: string, hoy: str
     }
     return { cuentas, cuotas, capital, corriente, normalidad: capital > 0 ? corriente / capital * 100 : null,
         total_cuotas: sumar(cuotas.map(c => c.saldo)),
-        saldo_vencido_inicio: sumar(cuotas.filter(c => Number(c.dias_inicio) > 0).map(c => c.saldo)),
-        saldo_vencido_proyectado: sumar(cuotas.filter(c => Number(c.dias_fin) > 0).map(c => c.saldo)),
-        cuentas_que_caerian: new Set(cuotas.filter(c => Number(c.dias_fin) > 0 && alDia.has(c.venta_id)).map(c => c.venta_id)).size,
+        saldo_vencido_inicio: sumar(obligacionesParaMora.filter(c => Number(c.dias_inicio) > 0).map(c => c.saldo)),
+        saldo_vencido_proyectado: sumar(obligacionesParaMora.filter(c => Number(c.dias_fin) > 0).map(c => c.saldo)),
+        cuentas_que_caerian: new Set(obligacionesParaMora.filter(c => Number(c.dias_fin) > 0 && alDia.has(c.venta_id)).map(c => c.venta_id)).size,
         recargos_registrados: recargosRegistrados / 100, recargos_nuevos: recargosNuevos / 100,
         recargos_nuevos_al_dia: recargosNuevosAlDia / 100,
         recargos_proyectados: (recargosRegistrados + recargosNuevos) / 100 };
