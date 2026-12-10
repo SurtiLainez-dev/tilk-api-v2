@@ -1,16 +1,37 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { fechaHonduras } from '../../common/helpers/fecha.helper.js';
+import { aperturaCiclo, cuentasCiclo } from './cobros-ciclo-datos.js';
 import { ChatwootService } from '../whatsapp/services/chatwoot.service.js';
 
 const canales = ['WHATSAPP', 'LLAMADA', 'VISITA', 'PISO', 'SMS', 'FACEBOOK', 'INSTAGRAM'];
-const variables = ['cliente', 'cuenta', 'saldo', 'mora', 'dias_mora', 'proxima_gestion'];
+// La posición se guarda en las plantillas numeradas. Agregar variables solo al final.
+const variablesNumeradas = ['cliente', 'cuenta', 'cuota', 'fecha_pago', 'saldo', 'mora', 'dias_mora', 'proxima_gestion'];
+const fuentesVariables: Record<string, string> = {
+    cliente: 'Nombre del titular en la ficha del cliente',
+    cuenta: 'Número de cuenta de la venta',
+    cuota: 'Importe pendiente de la primera cuota sin liquidar, en lempiras',
+    fecha_pago: 'Fecha de vencimiento de esa cuota',
+    saldo: 'Saldo actual de la venta',
+    mora: 'Importe de mora registrado en la venta',
+    dias_mora: 'Días de mora registrados en la venta',
+    proxima_gestion: 'Fecha del siguiente contacto programado',
+    saldo_vencido: 'Suma de saldos pendientes de obligaciones vencidas, en lempiras',
+    asesor: 'Nombres y apellidos del colaborador que abrió la cuenta para gestionarla',
+};
+const responsablesActivos = `
+    FROM users u
+    JOIN colaboradors c ON c.id = u.colaborador_id AND c.estado = 1
+    WHERE u.estado = 1
+`;
 const datosCuenta = `
     SELECT CAST(v.id AS CHAR) AS id, v.cod, CAST(v.cliente_id AS CHAR) AS cliente_id,
            CAST(v.cob_portafolio_id AS CHAR) AS portafolio_id, CAST(v.cob_segmento_id AS CHAR) AS segmento_id,
            v.estado, v.saldo_actual, v.mora, v.pagando, v.total_abonado, v.dias_mora,
            DATE_FORMAT(v.proxima_gestion, '%Y-%m-%d') AS proxima_gestion,
-           CONCAT_WS(' ', c.nombres, c.apellidos) AS cliente, s.mensaje_whatsapp, s.guion_llamada
+           CONCAT_WS(' ', c.nombres, c.apellidos) AS cliente, s.nombre AS segmento,
+           s.mensaje_whatsapp, s.guion_llamada
     FROM ventas v JOIN clientes c ON c.id = v.cliente_id
     LEFT JOIN cob_segmentos s ON s.id = v.cob_segmento_id
 `;
@@ -41,23 +62,21 @@ export class CobrosService {
 
     private async acceso(usuario: number, admin = false, manager = this.db.manager) {
         const [fila] = await manager.query(`
-            SELECT u.estado, u.tipo_usuario_id, EXISTS (
+            SELECT u.estado, EXISTS (
                 SELECT 1 FROM inicio_modulo_users permiso
                 JOIN inicio_modulos modulo ON modulo.id = permiso.inicio_modulo_id
                 WHERE permiso.user_id = u.id AND permiso.active = 1
-                  AND modulo.\`key\` = 'cobros' AND modulo.disable = 0
+                  AND modulo.\`key\` = ? AND modulo.disable = 0
             ) AS acceso_cobros
             FROM users u WHERE u.id = ?
-        `, [usuario]);
-        const administrador = Number(fila?.tipo_usuario_id) === 1;
-        if (Number(fila?.estado) !== 1 || Number(fila?.acceso_cobros) !== 1 || (admin && !administrador)) {
-            throw new ForbiddenException('No tienes acceso a esta operación de Cobros.');
+        `, [admin ? 'coleccion_admin' : 'coleccion', usuario]);
+        if (Number(fila?.estado) !== 1 || Number(fila?.acceso_cobros) !== 1) {
+            throw new ForbiddenException(admin ? 'No tienes acceso a Colección Admin.' : 'No tienes acceso a Colección.');
         }
-        return administrador;
     }
 
-    private async portafolio(usuario: number, id: string, manager = this.db.manager, bloquear = false) {
-        const admin = await this.acceso(usuario, false, manager);
+    private async portafolio(usuario: number, id: string, admin: boolean, manager = this.db.manager, bloquear = false) {
+        await this.acceso(usuario, admin, manager);
         const [fila] = await manager.query(`
             SELECT CAST(id AS CHAR) AS id, nombre, codigo, CAST(user_id AS CHAR) AS user_id,
                    CAST(sucursal_id AS CHAR) AS sucursal_id
@@ -67,20 +86,45 @@ export class CobrosService {
         return fila;
     }
 
-    async catalogo(usuario: number) {
-        const admin = await this.acceso(usuario);
+    async catalogo(usuario: number, admin = false) {
+        await this.acceso(usuario, admin);
+        const hoy = fechaHonduras().fecha;
         const [segmentos, portafolios, usuarios, sucursales] = await Promise.all([
-            this.db.query(`SELECT CAST(id AS CHAR) AS id, nombre, alias, inicio, final, color, explicacion,
-                                  mensaje_whatsapp, guion_llamada FROM cob_segmentos ORDER BY inicio, id`),
+            admin ? this.db.query(`SELECT CAST(id AS CHAR) AS id, nombre, alias, inicio, final, color, explicacion,
+                                  mensaje_whatsapp, guion_llamada FROM cob_segmentos ORDER BY inicio, id`) : [],
             this.db.query(`SELECT CAST(p.id AS CHAR) AS id, p.nombre, p.codigo, CAST(p.user_id AS CHAR) AS user_id,
-                                  CAST(p.sucursal_id AS CHAR) AS sucursal_id, u.usuario AS responsable, s.nombre AS sucursal
+                                  CAST(p.sucursal_id AS CHAR) AS sucursal_id,
+                                  NULLIF(TRIM(CONCAT_WS(' ', c.nombres, c.apellidos)), '') AS responsable, s.nombre AS sucursal,
+                                  (SELECT COUNT(*) FROM ventas v WHERE v.cob_portafolio_id=p.id AND ${filtroHoy}) AS pendientes,
+                                  (SELECT COUNT(*) FROM cob_gestions g WHERE g.cob_portafolio_id=p.id) AS total_gestiones
                            FROM cob_portafolios p LEFT JOIN users u ON u.id=p.user_id
+                           LEFT JOIN colaboradors c ON c.id=u.colaborador_id
                            LEFT JOIN sucursals s ON s.id=p.sucursal_id
-                           WHERE ? OR p.user_id=? ORDER BY p.nombre, p.id`, [admin, usuario]),
-            admin ? this.db.query('SELECT CAST(id AS CHAR) AS id, usuario AS nombre FROM users WHERE estado = 1 ORDER BY usuario') : [],
+                           WHERE ? OR p.user_id=? ORDER BY p.nombre, p.id`, [hoy, admin, usuario]),
+            admin ? this.db.query(`
+                SELECT CAST(u.id AS CHAR) AS id,
+                       TRIM(CONCAT_WS(' ', c.nombres, c.apellidos)) AS nombre, u.usuario
+                ${responsablesActivos}
+                ORDER BY c.nombres, c.apellidos, u.usuario, u.id
+            `) : [],
             admin ? this.db.query('SELECT CAST(id AS CHAR) AS id, nombre FROM sucursals ORDER BY nombre') : [],
         ]);
-        return { admin, segmentos, portafolios, usuarios, sucursales, variables };
+        if (admin) return { admin, segmentos, portafolios, usuarios, sucursales, fuentesVariables };
+        const [[perfil], [actividad]] = await Promise.all([
+            this.db.query(`
+                SELECT u.usuario, NULLIF(TRIM(CONCAT_WS(' ', c.nombres, c.apellidos)), '') AS colaborador,
+                       c.codigo AS codigo_colaborador, s.nombre AS sucursal
+                FROM users u LEFT JOIN colaboradors c ON c.id=u.colaborador_id
+                LEFT JOIN sucursals s ON s.id=c.sucursal_id WHERE u.id=?
+            `, [usuario]),
+            this.db.query(`
+                SELECT COUNT(*) AS gestiones,
+                       COALESCE(SUM(JSON_UNQUOTE(JSON_EXTRACT(gestiones,'$.promesa'))='true'),0) AS promesas
+                FROM cob_gestions WHERE fecha_gestion=? AND operacion_uuid IS NOT NULL
+                  AND JSON_UNQUOTE(JSON_EXTRACT(gestiones,'$.usuario_id'))=?
+            `, [hoy, String(usuario)]),
+        ]);
+        return { admin, segmentos, portafolios, usuarios, sucursales, perfil, actividad, hoy };
     }
 
     async guardarSegmento(usuario: number, id: string, body: Record<string, unknown>) {
@@ -91,9 +135,12 @@ export class CobrosService {
         const explicacion = this.texto(body.explicacion, 3000);
         const mensaje = this.texto(body.mensaje_whatsapp ?? '', 1024);
         const guion = this.texto(body.guion_llamada ?? '', 4000);
-        for (const plantilla of [mensaje, guion]) {
+        for (const [nombrePlantilla, plantilla] of [['WhatsApp', mensaje], ['Guion de llamada', guion]]) {
             const limpia = plantilla.replace(/\{\{([^{}]+)\}\}/g, (_token, variable: string) => {
-                if (!variables.includes(variable.trim())) throw new BadRequestException('La plantilla contiene una variable desconocida.');
+                const clave = variable.trim();
+                if (!Object.hasOwn(fuentesVariables, clave)) {
+                    throw new BadRequestException(`En ${nombrePlantilla}, reemplaza {{${clave}}} por una variable de la lista.`);
+                }
                 return '';
             });
             if (/\{\{|\}\}/.test(limpia)) throw new BadRequestException('Revisa el formato de las variables.');
@@ -133,11 +180,19 @@ export class CobrosService {
         await this.acceso(usuario, true);
         const responsable = this.id(body.user_id);
         return this.db.transaction(async manager => {
-            const [activo] = await manager.query('SELECT id FROM users WHERE id=? AND estado=1 FOR UPDATE', [responsable]);
-            if (!activo) throw new BadRequestException('Selecciona un responsable activo.');
+            const [activo] = await manager.query(`
+                SELECT u.id ${responsablesActivos} AND u.id = ? FOR UPDATE
+            `, [responsable]);
+            if (!activo) throw new BadRequestException('Selecciona un usuario activo vinculado a un colaborador activo.');
             if (id) {
-                await this.portafolio(usuario, id, manager, true);
-                await manager.query('UPDATE cob_portafolios SET user_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?', [responsable, id]);
+                const portfolio = await this.portafolio(usuario, id, true, manager, true);
+                const nombre = this.texto(body.nombre ?? portfolio.nombre, 50, true);
+                const codigo = this.texto(body.codigo ?? portfolio.codigo, 10, true);
+                const [duplicado] = await manager.query('SELECT id FROM cob_portafolios WHERE sucursal_id=? AND codigo=? AND id<>?',
+                    [portfolio.sucursal_id, codigo, id]);
+                if (duplicado) throw new ConflictException('El código ya existe para esta sucursal.');
+                await manager.query('UPDATE cob_portafolios SET user_id=?, nombre=?, codigo=?, updated_at=CURRENT_TIMESTAMP WHERE id=?',
+                    [responsable, nombre, codigo, id]);
                 return { id };
             }
             const sucursal = this.id(body.sucursal_id);
@@ -158,29 +213,190 @@ export class CobrosService {
         });
     }
 
-    async tablero(usuario: number, id: string) {
-        const portafolio = await this.portafolio(usuario, id);
+    async tablero(usuario: number, id: string, admin = false) {
+        const portafolio = await this.portafolio(usuario, id, admin);
         const hoy = fechaHonduras().fecha;
-        const [segmentos, conteos, [pendientes]] = await Promise.all([
+        const [segmentos, conteos, [pendientes], ciclo] = await Promise.all([
             this.db.query<Array<{ id: string; nombre: string; color: string }>>(
                 'SELECT CAST(id AS CHAR) AS id, nombre, color FROM cob_segmentos ORDER BY inicio, id',
             ),
             this.db.query<Array<{ id: string | null; cantidad: number | string }>>(`SELECT CAST(v.cob_segmento_id AS CHAR) AS id, COUNT(*) AS cantidad
                            FROM ventas v WHERE v.cob_portafolio_id=? GROUP BY v.cob_segmento_id`, [id]),
             this.db.query(`SELECT COUNT(*) AS cantidad FROM ventas v WHERE v.cob_portafolio_id=? AND ${filtroHoy}`, [id, hoy]),
+            this.cicloActivo(this.db.manager, id, hoy),
         ]);
         const cantidades = new Map(conteos.map(fila => [fila.id, Number(fila.cantidad)]));
         const ids = new Set(segmentos.map(fila => fila.id));
         const sinSegmento = conteos.filter(fila => !fila.id || !ids.has(fila.id)).reduce((suma, fila) => suma + Number(fila.cantidad), 0);
-        return { portafolio, hoy, columnas: [
+        return { portafolio, hoy, ciclo_activo: Boolean(ciclo), columnas: [
             { id: 'hoy', nombre: 'Gestiones de hoy', cantidad: Number(pendientes.cantidad) },
             ...segmentos.map(fila => ({ ...fila, cantidad: cantidades.get(fila.id) ?? 0 })),
             { id: 'sin-segmento', nombre: 'Sin segmento', cantidad: sinSegmento },
         ] };
     }
 
-    async cuentas(usuario: number, id: string, columna: string, pagina = '1') {
-        await this.portafolio(usuario, id);
+    private async cicloActivo(manager: EntityManager, id: string, hoy: string, bloquear = false) {
+        const [ciclo] = await manager.query(`
+            SELECT CAST(id AS CHAR) AS id, DATE_FORMAT(fecha_inicio,'%Y-%m-%d') AS inicio,
+                   DATE_FORMAT(fecha_fin,'%Y-%m-%d') AS fin
+            FROM cob_ciclos WHERE portafolio_activo=? AND ? BETWEEN fecha_inicio AND fecha_fin
+            ${bloquear ? 'FOR UPDATE' : ''}
+        `, [id, hoy]);
+        return ciclo;
+    }
+
+    async diagnostico(usuario: number, id: string, admin: boolean) {
+        await this.portafolio(usuario, id, admin);
+        const [cuentas, segmentos] = await Promise.all([
+            cuentasCiclo(this.db.manager, id, fechaHonduras().fecha),
+            this.db.query<Array<{ id: string; nombre: string; inicio: number; final: number }>>(
+                'SELECT CAST(id AS CHAR) AS id,nombre,inicio,final FROM cob_segmentos ORDER BY inicio,id'),
+        ]);
+        const centavos = (valor: unknown) => Math.round(Number(valor) * 100);
+        return cuentas.flatMap(cuenta => {
+            const dias = Number(cuenta.estado) === 3 ? -1 : Number(cuenta.dias_mora);
+            const segmento = segmentos.find(s => dias >= s.inicio && dias <= s.final);
+            const errores: string[] = [];
+            if (Number(cuenta.diferencias)) errores.push('Obligaciones con saldos inconsistentes');
+            if (centavos(cuenta.saldo_actual) !== centavos(cuenta.saldo_detalle)) errores.push('Saldo de venta distinto al detalle');
+            if (centavos(cuenta.saldo_actual_cap) !== centavos(cuenta.capital_detalle)) errores.push('Capital de venta distinto al detalle');
+            if (dias >= 0 && dias !== Number(cuenta.dias_registrados)) errores.push('Días de mora desactualizados');
+            if (!segmento || cuenta.segmento_id !== segmento.id) errores.push('Segmento incorrecto');
+            return errores.length ? [{ ...cuenta, esperado: segmento?.nombre ?? 'Sin rango configurado', errores }] : [];
+        });
+    }
+
+    private fechaFin(fin: unknown, hoy: string) {
+        const fecha = this.texto(fin, 10, true);
+        const dia = new Date(fecha + 'T00:00:00Z');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !Number.isFinite(+dia)
+            || dia.toISOString().slice(0, 10) !== fecha || fecha < hoy) {
+            throw new BadRequestException('Selecciona una fecha de cierre válida.');
+        }
+        return fecha;
+    }
+
+    private async resumenApertura(manager: EntityManager, id: string, hoy: string, fin: string) {
+        const apertura = await aperturaCiclo(manager, id, hoy, fin);
+        const [anterior] = await manager.query(`
+            SELECT cierre FROM cob_ciclos WHERE portafolio_id=? AND cerrado_at IS NOT NULL
+            ORDER BY cerrado_at DESC,id DESC LIMIT 1
+        `, [id]);
+        const cierre = typeof anterior?.cierre === 'string' ? JSON.parse(anterior.cierre) : anterior?.cierre;
+        const nombres = new Map(apertura.cuentas.map(c => [c.segmento_id ?? 'sin-segmento', c.segmento ?? 'Sin segmento']));
+        const segmentos = new Map<string, number>();
+        for (const cuota of apertura.cuotas) {
+            const grupo = cuota.segmento_id ?? 'sin-segmento';
+            segmentos.set(grupo, (segmentos.get(grupo) ?? 0) + Math.round(Number(cuota.capital) * 100));
+        }
+        const sugerencias = Array.from(segmentos, ([id, capital]) => {
+            const previo = cierre?.segmentos?.find((s: { id: string }) => s.id === id);
+            const tasa = Number(previo?.base) > 0 ? Math.min(1, Number(previo.cobrado) / Number(previo.base)) : null;
+            return { id, nombre: nombres.get(id), capital: capital / 100,
+                sugerida: tasa === null ? null : Math.round(capital * tasa) / 100 };
+        });
+        const revision = createHash('sha256').update(JSON.stringify({ hoy, fin, apertura, sugerencias })).digest('hex');
+        return { ...apertura, sugerencias, revision };
+    }
+
+    async previsualizarCiclo(usuario: number, id: string, fin: unknown) {
+        await this.portafolio(usuario, id, true);
+        const hoy = fechaHonduras().fecha;
+        return this.db.transaction('REPEATABLE READ', manager => this.resumenApertura(manager, id, hoy, this.fechaFin(fin, hoy)));
+    }
+
+    async abrirCiclo(usuario: number, id: string, body: Record<string, unknown>) {
+        const hoy = fechaHonduras().fecha;
+        const fin = this.fechaFin(body.fin, hoy);
+        const comentarios = this.texto(body.comentarios ?? '', 4000);
+        if (!body.metas || typeof body.metas !== 'object' || Array.isArray(body.metas)) {
+            throw new BadRequestException('Ingresa las metas por segmento.');
+        }
+        const propuestas = body.metas as Record<string, unknown>;
+        return this.db.transaction('REPEATABLE READ', async manager => {
+            await this.portafolio(usuario, id, true, manager, true);
+            const [abierto] = await manager.query('SELECT id FROM cob_ciclos WHERE portafolio_activo=? FOR UPDATE', [id]);
+            if (abierto) throw new ConflictException('Cierra el ciclo anterior antes de abrir otro.');
+            const apertura = await this.resumenApertura(manager, id, hoy, fin);
+            if (body.revision !== apertura.revision) {
+                throw new ConflictException('La cartera cambió desde la vista previa. Revisa y confirma nuevamente la base inicial.');
+            }
+            if (!apertura.cuotas.length) throw new BadRequestException('No hay cuotas elegibles para el ciclo.');
+            const metas = apertura.sugerencias.map(segmento => {
+                const meta = propuestas[segmento.id];
+                if (typeof meta !== 'number' || !Number.isFinite(meta) || meta < 0 || meta > segmento.capital
+                    || Math.abs(meta * 100 - Math.round(meta * 100)) > 0.000001) {
+                    throw new BadRequestException(`Revisa la meta de ${segmento.nombre} y actualiza la vista previa.`);
+                }
+                return { ...segmento, meta };
+            });
+            await manager.query(`
+                INSERT INTO cob_ciclos (portafolio_id,supervisor_id,fecha_inicio,fecha_fin,comentarios,metas,apertura)
+                VALUES (?,?,?,?,?,?,?)
+            `, [id, usuario, hoy, fin, comentarios, JSON.stringify(metas), JSON.stringify(apertura)]);
+            return { ok: true };
+        });
+    }
+
+    private async avanceCiclo(manager: EntityManager, ciclo: { id: string; apertura: any; metas: any }) {
+        const apertura = typeof ciclo.apertura === 'string' ? JSON.parse(ciclo.apertura) : ciclo.apertura;
+        const metas = typeof ciclo.metas === 'string' ? JSON.parse(ciclo.metas) : ciclo.metas;
+        const abonos = await manager.query<Array<{ pago_id: string; capital: string; total: string }>>(`
+            SELECT CAST(a.pago_id AS CHAR) AS pago_id,SUM(a.capital) AS capital,SUM(a.total) AS total
+            FROM cob_ciclo_abonos a JOIN recibos r ON r.id=a.recibo_id
+            WHERE a.ciclo_id=? GROUP BY a.pago_id
+        `, [ciclo.id]);
+        const porCuota = new Map(abonos.map(abono => [abono.pago_id, abono]));
+        const grupos = new Map<string, number>();
+        const cuotas = (apertura.cuotas as Awaited<ReturnType<typeof aperturaCiclo>>['cuotas']).map(cuota => {
+            const abono = porCuota.get(cuota.id);
+            porCuota.delete(cuota.id);
+            const falta = Math.max(0, Math.round(Number(cuota.saldo) * 100) - Math.round(Number(abono?.total ?? 0) * 100));
+            const grupo = cuota.segmento_id ?? 'sin-segmento';
+            const capital = Math.min(Number(cuota.capital), Number(abono?.capital ?? 0));
+            grupos.set(grupo, (grupos.get(grupo) ?? 0) + Math.round(capital * 100));
+            return { ...cuota, abonado: Number(abono?.total ?? 0), falta: falta / 100 };
+        });
+        return { cuotas, capital_fuera_base: [...porCuota.values()].reduce((total, a) => total + Math.round(Number(a.capital) * 100), 0) / 100,
+            segmentos: (metas as Array<{ id: string; nombre: string; capital: number; meta: number }>).map(s => ({
+                id: s.id, nombre: s.nombre, base: s.capital, meta: s.meta, cobrado: (grupos.get(s.id) ?? 0) / 100,
+            })) };
+    }
+
+    async ciclos(usuario: number, id: string, admin: boolean) {
+        const portafolio = await this.portafolio(usuario, id, admin);
+        const [abierto] = await this.db.query(`
+            SELECT CAST(id AS CHAR) AS id, DATE_FORMAT(fecha_inicio,'%Y-%m-%d') AS inicio,
+                   DATE_FORMAT(fecha_fin,'%Y-%m-%d') AS fin, comentarios, apertura, metas
+            FROM cob_ciclos WHERE portafolio_activo=?
+        `, [id]);
+        const historial = await this.db.query(`
+            SELECT CAST(id AS CHAR) AS id, DATE_FORMAT(fecha_inicio,'%Y-%m-%d') AS fecha_inicio,
+                   DATE_FORMAT(fecha_fin,'%Y-%m-%d') AS fecha_fin, cerrado_at,
+                   JSON_EXTRACT(cierre,'$.normalidad') AS normalidad,
+                   JSON_EXTRACT(cierre,'$.capital') AS capital,
+                   JSON_EXTRACT(cierre,'$.corriente') AS corriente
+            FROM cob_ciclos WHERE portafolio_id=? AND cerrado_at IS NOT NULL ORDER BY cerrado_at DESC,id DESC LIMIT 24
+        `, [id]);
+        return { portafolio, historial, abierto: abierto ? { ...abierto, avance: await this.avanceCiclo(this.db.manager, abierto) } : null };
+    }
+
+    async cerrarCiclo(usuario: number, id: string) {
+        return this.db.transaction('REPEATABLE READ', async manager => {
+            await this.portafolio(usuario, id, true, manager, true);
+            const [ciclo] = await manager.query('SELECT id, apertura, metas FROM cob_ciclos WHERE portafolio_activo=? FOR UPDATE', [id]);
+            if (!ciclo) throw new NotFoundException('El portafolio no tiene ciclo abierto.');
+            const hoy = fechaHonduras().fecha;
+            const cierre = await aperturaCiclo(manager, id, hoy, hoy);
+            const avance = await this.avanceCiclo(manager, ciclo);
+            await manager.query('UPDATE cob_ciclos SET cerrado_at=CURRENT_TIMESTAMP(6), cierre=? WHERE id=?',
+                [JSON.stringify({ ...cierre, avance, segmentos: avance.segmentos }), ciclo.id]);
+            return { ok: true };
+        });
+    }
+
+    async cuentas(usuario: number, id: string, columna: string, pagina = '1', admin = false) {
+        await this.portafolio(usuario, id, admin);
         const numero = Number(pagina);
         if (!Number.isInteger(numero) || numero < 1 || numero > 100000) throw new BadRequestException('Página inválida.');
         const parametros: string[] = [id];
@@ -199,8 +415,8 @@ export class CobrosService {
         return { items: filas.slice(0, 25), mas: filas.length > 25 };
     }
 
-    private async cuenta(usuario: number, id: string, manager = this.db.manager, bloquear = false) {
-        const admin = await this.acceso(usuario, false, manager);
+    private async cuenta(usuario: number, id: string, manager = this.db.manager, bloquear = false, admin = false) {
+        await this.acceso(usuario, admin, manager);
         const [fila] = await manager.query(`${datosCuenta}
             JOIN cob_portafolios p ON p.id = v.cob_portafolio_id
             WHERE v.id=? AND (? OR p.user_id=?) ${bloquear ? 'FOR UPDATE' : ''}
@@ -224,30 +440,66 @@ export class CobrosService {
         }).filter(fila => /^\+[1-9]\d{6,14}$/.test(fila.numero));
     }
 
-    private renderizar(plantilla: string | null, cuenta: Record<string, unknown>) {
+    private renderizar(plantilla: string | null, cuenta: Record<string, unknown>,
+                       extra: { pago?: { fecha: string; saldo: number | string }; vencido: number; asesor: string }) {
+        const { pago, vencido, asesor } = extra;
+        const texto = plantilla ?? '';
+        // Compatibilidad con los formatos numerados guardados antes del selector por nombre.
+        const campos = [...variablesNumeradas];
+        if (/saldo vencido[^.]*\{\{\s*3\s*\}\}/i.test(texto)) campos[2] = 'saldo_vencido';
+        if (/\{\{\s*4\s*\}\}\s+días de mora/i.test(texto)) campos[3] = 'dias_mora';
+        if (/mi nombre es\s+\{\{\s*5\s*\}\}|le atendió\s+\{\{\s*5\s*\}\}/i.test(texto)) campos[4] = 'asesor';
         const dinero = (valor: unknown) => Number(valor).toLocaleString('es-HN', { style: 'currency', currency: 'HNL' });
         const valores: Record<string, string> = {
             cliente: String(cuenta.cliente), cuenta: String(cuenta.cod),
+            cuota: pago ? Number(pago.saldo).toLocaleString('es-HN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—',
+            fecha_pago: pago?.fecha ?? 'Sin fecha programada',
+            saldo_vencido: vencido.toLocaleString('es-HN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+            asesor,
             saldo: dinero(cuenta.saldo_actual), mora: dinero(cuenta.mora), dias_mora: String(cuenta.dias_mora),
             proxima_gestion: String(cuenta.proxima_gestion ?? 'Sin programar'),
         };
-        return (plantilla ?? '').replace(/\{\{\s*(\w+)\s*\}\}/g, (token, clave) => valores[clave] ?? token);
+        return texto.replace(/\{\{\s*(\w+)\s*\}\}/g, (token, clave: string) => {
+            const campo = /^[1-9]\d*$/.test(clave) ? campos[Number(clave) - 1] : clave;
+            return campo && Object.hasOwn(valores, campo) ? valores[campo] : token;
+        });
     }
 
-    async detalle(usuario: number, id: string) {
-        const cuenta = await this.cuenta(usuario, id);
-        const [telefonos, gestiones] = await Promise.all([
-            this.telefonos(cuenta.cliente_id),
-            this.db.query<Array<{ id: string; fecha: string; gestiones: string | Record<string, unknown> }>>(`
-                           SELECT CAST(g.id AS CHAR) AS id, DATE_FORMAT(g.fecha_gestion,'%Y-%m-%d') AS fecha, g.gestiones
-                           FROM cob_gestions g WHERE g.venta_id=? AND g.operacion_uuid IS NOT NULL
-                           ORDER BY g.id DESC LIMIT 20`, [id]),
+    async detalle(usuario: number, id: string, admin = false) {
+        const cuenta = await this.cuenta(usuario, id, this.db.manager, false, admin);
+        const [telefonos, [pago], [vencido], [actor]] = await Promise.all([
+            admin ? [] : this.telefonos(cuenta.cliente_id),
+            this.db.query<Array<{ fecha: string; saldo: number | string }>>(`
+                SELECT DATE_FORMAT(fecha_pago, '%d/%m/%Y') AS fecha, saldo_actual AS saldo
+                FROM pagos_contratos
+                WHERE venta_id=? AND estado IN (1, 2) AND saldo_actual > 0 AND fecha_pago IS NOT NULL
+                ORDER BY fecha_pago, id LIMIT 1
+            `, [cuenta.id]),
+            this.db.query(`
+                SELECT COALESCE(SUM(saldo_actual), 0) AS importe FROM pagos_contratos
+                WHERE venta_id=? AND saldo_actual > 0 AND (estado=2 OR (estado=1 AND fecha_pago < ?))
+            `, [cuenta.id, fechaHonduras().fecha]),
+            this.db.query(`
+                SELECT NULLIF(TRIM(CONCAT_WS(' ', c.nombres, c.apellidos)), '') AS nombre
+                FROM users u LEFT JOIN colaboradors c ON c.id=u.colaborador_id WHERE u.id=?
+            `, [usuario]),
         ]);
-        return { cuenta, telefonos, gestiones: gestiones.map(item => ({
-            ...item, gestiones: typeof item.gestiones === 'string' ? JSON.parse(item.gestiones) : item.gestiones,
-        })),
-            mensaje: this.renderizar(cuenta.mensaje_whatsapp, cuenta),
-            guion: this.renderizar(cuenta.guion_llamada, cuenta) };
+        const extra = { pago, vencido: Number(vencido?.importe ?? 0), asesor: actor?.nombre ?? '[nombre del asesor]' };
+        return { cuenta, telefonos,
+            mensaje: this.renderizar(cuenta.mensaje_whatsapp, cuenta, extra),
+            guion: this.renderizar(cuenta.guion_llamada, cuenta, extra) };
+    }
+
+    async historial(usuario: number, id: string, antes?: string, admin = false) {
+        await this.cuenta(usuario, id, this.db.manager, false, admin);
+        const filas = await this.db.query<Array<{ id: string; fecha: string; titulo: string; gestiones: unknown; comentarios: unknown }>>(`
+            SELECT CAST(id AS CHAR) AS id, DATE_FORMAT(fecha_gestion,'%Y-%m-%d') AS fecha,
+                   titulo, gestiones, comentarios
+            FROM cob_gestions WHERE venta_id=? AND (? IS NULL OR id < CAST(? AS UNSIGNED))
+            ORDER BY id DESC LIMIT 31
+        `, [id, antes == null ? null : this.id(antes), antes ?? null]);
+        const items = filas.slice(0, 30);
+        return { items, siguiente: filas.length > 30 ? items[29].id : null };
     }
 
     async gestion(usuario: number, id: string, body: Record<string, unknown>) {
@@ -289,6 +541,9 @@ export class CobrosService {
                 }
                 return { proxima_gestion: datos.proxima_gestion };
             }
+            if (!await this.cicloActivo(manager, cuenta.portafolio_id, hoy, true)) {
+                throw new ConflictException('El portafolio no tiene un ciclo activo.');
+            }
             if (![1, 2].includes(Number(cuenta.estado)) || Number(cuenta.saldo_actual) <= 0 || !cuenta.segmento_id) {
                 throw new BadRequestException('La cuenta debe tener saldo pendiente y un segmento.');
             }
@@ -317,6 +572,9 @@ export class CobrosService {
 
     async whatsapp(usuario: number, id: string, body: Record<string, unknown>) {
         const cuenta = await this.cuenta(usuario, id);
+        if (!await this.cicloActivo(this.db.manager, cuenta.portafolio_id, fechaHonduras().fecha)) {
+            throw new ConflictException('El portafolio no tiene un ciclo activo.');
+        }
         if (![1, 2].includes(Number(cuenta.estado)) || Number(cuenta.saldo_actual) <= 0) {
             throw new BadRequestException('La cuenta no tiene saldo pendiente.');
         }

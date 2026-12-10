@@ -639,6 +639,19 @@ export class PostearCuentaProcesarService {
 
             await actualizarGestionAlPostear(manager, String(operacion.venta_id), userId, String(recibo.recibo_id));
 
+            if (!aplicaciones.length) {
+                await manager.query(`
+                    INSERT INTO cob_ciclo_abonos (ciclo_id,recibo_id,pago_id,capital,total)
+                    SELECT cc.id,r.id,cr.pagos_contrato_id,SUM(CASE WHEN cr.tipo=1 THEN cr.total ELSE 0 END),SUM(cr.total)
+                    FROM recibos r JOIN ventas v ON v.id=r.venta_id
+                    JOIN cob_ciclos cc ON cc.portafolio_activo=v.cob_portafolio_id
+                        AND r.fecha BETWEEN cc.fecha_inicio AND cc.fecha_fin
+                    JOIN cuerpo_recibos cr ON cr.recibo_id=r.id
+                    WHERE r.id=?
+                    GROUP BY cc.id,r.id,cr.pagos_contrato_id
+                `, [recibo.recibo_id]);
+            }
+
             if (aplicaciones.length) {
                 await this.notasCredito.aplicar(manager, aplicaciones, String(operacion.venta_id),
                     cajaId, userId, datos.operacion_id.toLowerCase(), String(recibo.recibo_id));
