@@ -7,16 +7,21 @@ const CUENTAS_PENDIENTES = 'cliente_id = ? AND estado IN (1, 2) AND saldo_actual
 
 @Injectable()
 export class WhatsappSaldosService {
-    async clienteVerificado(manager: EntityManager, identidad: string, remitente: string): Promise<string | null> {
-        const documento = identidad.replace(/[ -]/g, '');
-        if (!/^\d{13}$/.test(documento)) return null;
+    async clienteVerificado(manager: EntityManager, entrada: string, remitente: string): Promise<string | null> {
+        const documento = entrada.replace(/[ -]/g, '');
+        if (!/^\d{13,14}$/.test(documento)) return null;
 
-        const filas = await manager.query<Array<{ cliente_id: string; tel: string | null; cod_pais: string | null }>>(`
+        const conGuiones = [documento.slice(0, 4), documento.slice(4, 8), documento.slice(8)].join('-');
+        const buscar = (campo: 'identidad' | 'rtn') => manager.query<Array<{
+            cliente_id: string; tel: string | null; cod_pais: string | null;
+        }>>(`
             SELECT c.id AS cliente_id, t.tel, t.cod_pais
             FROM clientes c
-            JOIN telefonos_clientes t ON t.cliente_id = c.id
-            WHERE c.identidad IN (?, CONCAT(SUBSTRING(?,1,4), '-', SUBSTRING(?,5,4), '-', SUBSTRING(?,9)))
-        `, [documento, documento, documento, documento]);
+            LEFT JOIN telefonos_clientes t ON t.cliente_id = c.id
+            WHERE c.${campo} IN (?, ?)
+        `, [documento, conGuiones]);
+        let filas = await buscar('identidad');
+        if (!filas.length && documento.length === 14) filas = await buscar('rtn');
         const clientes = new Set(filas.filter(fila => {
             const tel = fila.tel?.trim() ?? '';
             const digitos = tel.replace(/\D/g, '');

@@ -22,7 +22,8 @@ type Sesion = {
     minutos: number;
 };
 
-const PEDIR_IDENTIDAD = 'Para consultar el saldo, escribe los 13 dígitos de tu identidad hondureña, sin guiones ni espacios.\n\n0. Cancelar';
+const PEDIR_DOCUMENTO = 'Escribe tu identidad hondureña de 13 dígitos o tu RTN de 14 dígitos.';
+const PEDIR_IDENTIDAD = 'Para consultar el saldo, envía tu documento. ' + PEDIR_DOCUMENTO + '\n\n0. Cancelar';
 const SIN_COINCIDENCIA = 'No pudimos verificar los datos con el número de WhatsApp de este chat. Intenta desde tu número registrado o pide ayuda a un agente.';
 const MENU_REINTENTO = '1. Volver a intentar\n2. Hablar con un agente\n0. Cancelar';
 const MENU_AGENTE = 'Llegaste al límite de tres intentos.\n*2* Hablar con un agente\n*3* Salir';
@@ -31,7 +32,7 @@ const PEDIR_DIAS = '¿En cuántos días deseas programar tu promesa de pago? Esc
 const LIMITE_PROMESA = 'Ya programaste dos promesas de pago por WhatsApp este mes.\n\n*2* Hablar con un asesor de Cobros\n*3* Salir';
 const CERRAR_TRAMITE = '\n\n*1* Volver al menú principal\n*0* Salir';
 const AVISO_DEPOSITO = 'Si pagaste por banca en línea o mediante un Agente Atlántida directamente a tu cuenta de SURTIDORA LAINEZ, el pago se aplica automáticamente. Puedes revisar tus saldos desde el menú principal.\n\nSi necesitas enviar un comprobante para revisión, responde *2* para continuar.' + CERRAR_TRAMITE;
-const IDENTIDAD_DEPOSITO = 'Escribe los 13 dígitos de tu identidad hondureña, sin guiones ni espacios.' + CERRAR_TRAMITE;
+const IDENTIDAD_DEPOSITO = PEDIR_DOCUMENTO + CERRAR_TRAMITE;
 const SOLO_TEXTO = 'En este paso solo podemos recibir mensajes de texto. Escribe tu respuesta para continuar.';
 
 function objeto(value: unknown): Record<string, unknown> {
@@ -136,7 +137,7 @@ export class WhatsappService {
                     sesion.intentos = 0;
                     return IDENTIDAD_DEPOSITO;
                 }
-                if (!/^\d{13}$/.test(texto)) return IDENTIDAD_DEPOSITO;
+                if (!/^\d{13,14}$/.test(texto.replace(/[ -]/g, ''))) return IDENTIDAD_DEPOSITO;
                 {
                     const cliente = await this.saldos.clienteVerificado(manager, texto, remitente);
                     if (!cliente) {
@@ -254,7 +255,7 @@ export class WhatsappService {
             return PEDIR_IDENTIDAD;
         }
         if (sesion.paso === 'IDENTIDAD') {
-            if (!/^\d{13}$/.test(texto.replace(/[ -]/g, ''))) return PEDIR_IDENTIDAD;
+            if (!/^\d{13,14}$/.test(texto.replace(/[ -]/g, ''))) return PEDIR_IDENTIDAD;
             sesion.cliente_id = await this.saldos.clienteVerificado(manager, texto, remitente);
             if (sesion.cliente_id) {
                 const cuentas = await this.saldos.listarPendientes(manager, sesion.cliente_id, 1);
