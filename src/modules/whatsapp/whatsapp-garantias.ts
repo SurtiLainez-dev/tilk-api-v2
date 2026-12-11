@@ -7,6 +7,7 @@ export const MENU_PRINCIPAL = [
     '2️⃣ Enviar un depósito a cuenta.',
     '3️⃣ Consultar el precio de un artículo.',
     '4️⃣ Consultar saldos de mis cuentas.',
+    '5️⃣ Hablar con un agente.',
     '',
     'Por favor, responde con el número de la opción que necesitas.',
     '¡Gracias por confiar en nosotros!',

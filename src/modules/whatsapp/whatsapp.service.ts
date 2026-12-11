@@ -159,7 +159,7 @@ export class WhatsappService {
                     sesion.paso = 'INICIO';
                     return MENU_PRINCIPAL;
                 }
-                await this.chatwoot.derivarConsultaPrecio(conversacion);
+                await this.chatwoot.asignarAgenteColeccion(conversacion);
                 sesion.paso = 'DERIVADO';
                 return null;
             }
@@ -179,7 +179,7 @@ export class WhatsappService {
             case 'LIMITE_PROMESA':
             case 'AGENTE':
                 if (texto === '2') {
-                    await this.chatwoot.derivarConsultaSaldo(conversacion);
+                    await this.chatwoot.asignarAgenteColeccion(conversacion);
                     Object.assign(sesion, { paso: 'DERIVADO', cliente_id: null, venta_id: null });
                     return 'Dejamos tu solicitud en esta conversación para que un agente pueda ayudarte.';
                 }
@@ -225,8 +225,8 @@ export class WhatsappService {
                     sesion.paso = 'DEPOSITO_AVISO';
                     return AVISO_DEPOSITO;
                 }
-                if (texto === '3') {
-                    await this.chatwoot.derivarConsultaPrecio(conversacion);
+                if (texto === '3' || texto === '5') {
+                    await this.chatwoot.asignarAgenteColeccion(conversacion);
                     sesion.paso = 'DERIVADO';
                     return null;
                 }

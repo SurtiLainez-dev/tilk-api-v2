@@ -81,7 +81,8 @@ export class ChatwootService {
             );
         }
 
-        return await response.json() as T;
+        const contenido = await response.text();
+        return (contenido ? JSON.parse(contenido) : undefined) as T;
     }
 
     private obtenerAccountId(): string {
@@ -160,31 +161,16 @@ export class ChatwootService {
         return { cuenta, conversacion: conversacion.id, mensaje: mensaje.id };
     }
 
-    async derivarConsultaPrecio(conversacion: number) {
+    async asignarAgenteColeccion(conversacion: number) {
         const base = `/api/v1/accounts/${this.obtenerAccountId()}`;
         const agentes = await this.request<Array<{ id: number; email?: string }>>(`${base}/agents`);
         const agente = agentes.find(item => item.email?.toLowerCase() === 'caja.morazan@tilk.cloud');
         if (!agente || !Number.isSafeInteger(agente.id) || agente.id < 1) {
-            throw new ServiceUnavailableException('El agente de consultas de precio no está disponible en Chatwoot.');
+            throw new ServiceUnavailableException('El agente de Colección no está disponible en Chatwoot.');
         }
         const ruta = `${base}/conversations/${conversacion}`;
         await this.request(ruta + '/toggle_status', 'POST', { status: 'open' });
         await this.request(ruta + '/assignments', 'POST', { assignee_id: agente.id });
-    }
-
-    async derivarConsultaSaldo(conversacion: number) {
-        const ruta = `/api/v1/accounts/${this.obtenerAccountId()}/conversations/${conversacion}`;
-        const equipo = Number(this.configService.get<string>('CHATWOOT_SALDOS_TEAM_ID'));
-        if (Number.isSafeInteger(equipo) && equipo > 0) {
-            await this.request(ruta + '/assignments', 'POST', { team_id: equipo });
-        }
-        await this.request(ruta + '/toggle_status', 'POST', { status: 'open' });
-        await this.request(ruta + '/messages', 'POST', {
-            content: 'El cliente solicitó ayuda para consultar su saldo después de tres intentos. Verifica su identidad antes de compartir datos.',
-            private: true,
-            message_type: 'outgoing',
-            content_type: 'text',
-        });
     }
 
     async enviarRecibo(recibo: {
@@ -193,7 +179,7 @@ export class ChatwootService {
         codigo: string;
         monto: string;
         sufijo: string;
-        asignarNotificaciones?: boolean;
+        notificacionAutomatica?: boolean;
     }) {
         const inboxId = Number(this.configService.get('CHATWOOT_WHATSAPP_INBOX_ID'));
         if (!Number.isSafeInteger(inboxId) || inboxId <= 0) {
@@ -253,11 +239,15 @@ export class ChatwootService {
         const conversaciones = await this.request<{ payload: ConversacionChatwoot[] }>(
             `${base}/contacts/${contacto.id}/conversations`,
         );
-        const conversacion = conversaciones.payload.find(item => item.inbox_id === inboxId && item.status === 'open')
-            ?? conversaciones.payload.find(item => item.inbox_id === inboxId)
+        const conversacionesBandeja = conversaciones.payload.filter(item => item.inbox_id === inboxId);
+        const existenteParaEnvio = recibo.notificacionAutomatica
+            ? conversacionesBandeja.find(item => item.status === 'resolved')
+            : conversacionesBandeja.find(item => item.status === 'open') ?? conversacionesBandeja[0];
+        const conversacion = existenteParaEnvio
             ?? await this.request<ConversacionChatwoot>(`${base}/conversations`, 'POST', {
                 inbox_id: inboxId,
                 contact_id: contacto.id,
+                ...(recibo.notificacionAutomatica ? { status: 'resolved' } : {}),
             });
 
         const contenido = cuerpo.replace(/\{\{([12])\}\}/g, (_variable, posicion) => posicion === '1' ? recibo.monto : recibo.codigo);
@@ -281,23 +271,27 @@ export class ChatwootService {
         if (!mensaje.id || mensaje.status === 'failed') {
             throw new ServiceUnavailableException('Chatwoot no confirmó la recepción del mensaje.');
         }
-        let agenteId: number | null = null;
-        let errorAsignacion: string | null = null;
-        if (recibo.asignarNotificaciones) {
+        let errorGestion: string | null = null;
+        let conversacionResuelta = false;
+        if (recibo.notificacionAutomatica) {
             try {
-                const agentes = await this.request<Array<{ id: number; email: string }>>(`${base}/agents`);
-                const agente = agentes.find(item => item.email?.toLowerCase() === 'notificaciones@surtilainez.com');
-                if (!agente) throw new Error('Agente de notificaciones ausente.');
-                await this.request(`${base}/conversations/${conversacion.id}/assignments`, 'POST', { assignee_id: agente.id });
-                agenteId = agente.id;
+                if (conversacionesBandeja.some(item => item.id === conversacion.id && item.status !== 'resolved')) {
+                    errorGestion = 'El aviso se envió en una conversación que ya estaba en atención. Se conservó su estado.';
+                } else {
+                    const ruta = `${base}/conversations/${conversacion.id}`;
+                    await this.request(ruta + '/assignments', 'POST', { assignee_id: 0 });
+                    await this.resolverConversacion(conversacion.id);
+                    conversacionResuelta = true;
+                }
             } catch {
-                errorAsignacion = 'Chatwoot aceptó el mensaje, pero no confirmó la asignación al agente de notificaciones.';
-                this.logger.warn(`Asignación de notificación sin confirmar. Conversación=${conversacion.id}`);
+                errorGestion = 'Chatwoot aceptó el aviso, pero no confirmó el cierre sin agente.';
+                this.logger.warn(`Cierre de notificación sin confirmar. Conversación=${conversacion.id}`);
             }
         }
         return {
             mensaje_id: mensaje.id, conversacion_id: conversacion.id, cuenta_id: this.obtenerAccountId(),
-            idioma: plantilla.language, contenido, agente_id: agenteId, error_asignacion: errorAsignacion,
+            idioma: plantilla.language, contenido, agente_id: null, error_gestion: errorGestion,
+            conversacion_resuelta: conversacionResuelta,
         };
     }
 }

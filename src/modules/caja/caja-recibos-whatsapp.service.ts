@@ -169,7 +169,7 @@ export class CajaRecibosWhatsappService {
                 codigo: recibo.codigo,
                 monto,
                 sufijo: urlQrRecibo(token).slice(BASE_QR_RECIBO.length),
-                asignarNotificaciones: automatico,
+                notificacionAutomatica: automatico,
             });
         } catch (error) {
             await this.db.query(`
@@ -185,7 +185,14 @@ export class CajaRecibosWhatsappService {
                 error_detalle = ?, enviada_at = UTC_TIMESTAMP(3)
             WHERE clave_idempotencia = ?
         `, [resultado.cuenta_id, resultado.conversacion_id, resultado.mensaje_id, resultado.agente_id,
-            resultado.idioma, resultado.contenido, resultado.error_asignacion, operacion]);
+            resultado.idioma, resultado.contenido, resultado.error_gestion, operacion]);
+        if (resultado.conversacion_resuelta) {
+            await this.db.query(`
+                UPDATE consultas_saldo_whatsapp
+                SET paso = 'INICIO', cliente_id = NULL, venta_id = NULL, intentos = 0
+                WHERE conversacion_id = ? AND ultimo_mensaje_id < ?
+            `, [resultado.conversacion_id, resultado.mensaje_id]);
+        }
         return { mensaje_id: resultado.mensaje_id };
     }
 
