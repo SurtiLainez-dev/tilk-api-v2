@@ -58,6 +58,28 @@ export class CajasChicasConsultaService {
 
     async listar(usuario: string, modulo?: 'auditoria'): Promise<Fondo[]> {
         const empresa = await this.empresa(usuario, modulo);
+        if (modulo === 'auditoria') {
+            return this.dataSource.query(
+                `SELECT ${FONDO}, DATE_FORMAT(a.fecha_cierre_programada, '%Y-%m-%d') fecha_cierre_programada
+                 FROM caja_chicas c JOIN sucursals s ON s.id = c.sucursal_id
+                 LEFT JOIN tk2_ct_movimientos_caja_chica a ON a.id = (
+                     SELECT m.id FROM tk2_ct_movimientos_caja_chica m
+                     LEFT JOIN tk2_ct_movimientos_caja_chica r ON r.empresa_id = m.empresa_id AND r.movimiento_original_id = m.id
+                     WHERE m.empresa_id = s.empresa_contable_tk2_id AND m.caja_chica_id = c.id
+                       AND m.tipo = 'ASIGNACION_INICIAL' AND r.id IS NULL
+                     ORDER BY m.id DESC LIMIT 1
+                 )
+                 WHERE s.empresa_contable_tk2_id = ?
+                 ORDER BY CASE
+                    WHEN COALESCE(c.total_inicial, 0) = 0 THEN 3
+                    WHEN c.fecha_finalizacion IS NULL AND a.fecha_cierre_programada IS NOT NULL THEN 0
+                    WHEN c.fecha_finalizacion IS NULL THEN 1
+                    ELSE 2
+                 END,
+                 CASE WHEN c.fecha_finalizacion IS NULL THEN a.fecha_cierre_programada END,
+                 s.nombre, c.nombre, c.id`, [empresa],
+            );
+        }
         return this.dataSource.query(
             `SELECT ${FONDO} FROM caja_chicas c JOIN sucursals s ON s.id = c.sucursal_id
              WHERE s.empresa_contable_tk2_id = ? ORDER BY s.nombre, c.nombre, c.id`, [empresa],
