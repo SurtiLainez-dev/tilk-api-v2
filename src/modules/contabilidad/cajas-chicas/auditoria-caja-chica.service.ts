@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { DataSource, type EntityManager } from 'typeorm';
 import { fechaHonduras } from '../../../common/helpers/fecha.helper.js';
 import { SpacesService } from '../../spaces/spaces.service.js';
+import { PartidasService } from '../partidas/partidas.service.js';
 import { MotorContableService } from '../motor/motor-contable.service.js';
 import { centavosADinero, dineroACentavos } from '../motor/utils/dinero.util.js';
 import { sufijoCuentaSucursal } from '../sucursales/codigo-sucursal.js';
@@ -16,6 +17,7 @@ export class AuditoriaCajaChicaService {
         private readonly fondeo: FondeoCajaChicaService,
         private readonly motor: MotorContableService,
         private readonly spaces: SpacesService,
+        private readonly partidas: PartidasService,
     ) {}
 
     listar(usuario: string) {
@@ -75,8 +77,8 @@ export class AuditoriaCajaChicaService {
         const empresa = await this.consulta.empresa(usuario, 'auditoria');
         const fondo = await this.consulta.fondo(empresa, slug);
         const [fila] = await this.db.query(
-            `SELECT CAST(m.partida_id AS CHAR) id, g.comprobante
-             FROM tk2_ct_movimientos_caja_chica m LEFT JOIN tk2_ct_gastos g
+            `SELECT CAST(m.partida_id AS CHAR) id, p.slug, g.comprobante
+             FROM tk2_ct_movimientos_caja_chica m JOIN tk2_ct_partidas p ON p.empresa_id = m.empresa_id AND p.id = m.partida_id LEFT JOIN tk2_ct_gastos g
                ON g.empresa_id = m.empresa_id AND g.id = m.gasto_id
              WHERE m.empresa_id = ? AND m.caja_chica_id = ? AND m.id = ?`, [empresa, fondo.id, id],
         );
@@ -88,6 +90,11 @@ export class AuditoriaCajaChicaService {
         const { comprobante } = await this.partida(usuario, slug, id);
         if (!comprobante) throw new NotFoundException('Comprobante no disponible.');
         return { url: await this.spaces.generarUrlFirmada(comprobante, 300) };
+    }
+
+    async documentoPartida(usuario: string, slug: string, id: string) {
+        const partida = await this.partida(usuario, slug, id);
+        return this.partidas.detalleEmpresa(partida.empresa, partida.slug);
     }
 
     async lineas(usuario: string, slug: string, id: string) {

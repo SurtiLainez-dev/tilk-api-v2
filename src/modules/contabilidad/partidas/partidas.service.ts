@@ -111,7 +111,7 @@ export class PartidasService {
         return partidas.map(partida => ({ ...partida, movimientos: porPartida.get(partida.slug) ?? [] }));
     }
 
-    private async detalleEmpresa(empresa: string, slug: string) {
+    async detalleEmpresa(empresa: string, slug: string) {
         const partida = await this.cabecera(empresa, slug);
         const [detalle] = await this.agregarMovimientos(empresa, [partida]);
         return detalle;

@@ -7,6 +7,7 @@ import { LibroDiarioPdfService } from './libro-diario-pdf.service.js';
 
 @Module({
     imports: [PermisosModule],
+    exports: [PartidasService, PartidaPdfService],
     controllers: [PartidasController],
     providers: [PartidasService, PartidaPdfService, LibroDiarioPdfService],
 })

@@ -1,4 +1,6 @@
-import { Body, Controller, Get, Param, Post, Req, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Req, Res, UsePipes, ValidationPipe } from '@nestjs/common';
+import type { FastifyReply } from 'fastify';
+import { PartidaPdfService } from '../partidas/partida-pdf.service.js';
 import { IsBoolean, IsString, Matches, MaxLength } from 'class-validator';
 import type { AuthenticatedRequest } from '../../../auth/guards/passport-auth.guard.js';
 import { AuditoriaCajaChicaService } from './auditoria-caja-chica.service.js';
@@ -28,7 +30,7 @@ class CerrarDto {
 @Controller('auditoria/cajas/chicas')
 @UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
 export class AuditoriaCajaChicaController {
-    constructor(private readonly auditoria: AuditoriaCajaChicaService, private readonly fondeo: FondeoCajaChicaService) {}
+    constructor(private readonly auditoria: AuditoriaCajaChicaService, private readonly fondeo: FondeoCajaChicaService, private readonly pdf: PartidaPdfService) {}
 
     @Get()
     listar(@Req() req: AuthenticatedRequest) {
@@ -43,6 +45,21 @@ export class AuditoriaCajaChicaController {
     @Get(':slug/movimientos/:id/partida')
     lineas(@Req() req: AuthenticatedRequest, @Param('slug') slug: string, @Param('id') id: string) {
         return this.auditoria.lineas(String(req.user.id), slug, id);
+    }
+
+    @Get(':slug/movimientos/:id/documento-partida')
+    documentoPartida(@Req() req: AuthenticatedRequest, @Param('slug') slug: string, @Param('id') id: string) {
+        return this.auditoria.documentoPartida(String(req.user.id), slug, id);
+    }
+
+    @Get(':slug/movimientos/:id/partida/pdf')
+    async pdfPartida(@Req() req: AuthenticatedRequest, @Param('slug') slug: string, @Param('id') id: string, @Res() reply: FastifyReply) {
+        const partida = await this.auditoria.documentoPartida(String(req.user.id), slug, id);
+        const nombre = partida.correlativo.replace(/[^a-zA-Z0-9_-]/g, '_');
+        return reply.header('Content-Type', 'application/pdf')
+            .header('Content-Disposition', 'inline; filename="partida-' + nombre + '.pdf"')
+            .header('Cache-Control', 'private, no-store')
+            .send(await this.pdf.generar(partida));
     }
 
     @Get(':slug/movimientos/:id/comprobante')

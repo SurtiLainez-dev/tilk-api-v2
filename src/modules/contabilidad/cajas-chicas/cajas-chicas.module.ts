@@ -8,8 +8,10 @@ import { FondeoCajaChicaService } from './fondeo.service.js';
 import { AuditoriaCajaChicaController } from './auditoria-caja-chica.controller.js';
 import { AuditoriaCajaChicaService } from './auditoria-caja-chica.service.js';
 
+import { PartidasModule } from '../partidas/partidas.module.js';
+
 @Module({
-    imports: [PermisosModule, MotorContableModule],
+    imports: [PermisosModule, MotorContableModule, PartidasModule],
     exports: [CajasChicasConsultaService],
     controllers: [CajasChicasConsultaController, AuditoriaCajaChicaController],
     providers: [CajasChicasConsultaService, FondeoCajaChicaService, AuditoriaCajaChicaService],
