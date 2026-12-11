@@ -23,8 +23,8 @@ type Sesion = {
 };
 
 const PEDIR_IDENTIDAD = 'Para consultar el saldo, escribe los 13 dígitos de tu identidad hondureña, sin guiones ni espacios.\n\n0. Cancelar';
-const SIN_COINCIDENCIA = 'No encontramos una cuenta que coincida con los datos y el número de WhatsApp de esta conversación.';
-const MENU_REINTENTO = '1. Volver a intentar\n0. Cancelar';
+const SIN_COINCIDENCIA = 'No pudimos verificar los datos con el número de WhatsApp de este chat. Intenta desde tu número registrado o pide ayuda a un agente.';
+const MENU_REINTENTO = '1. Volver a intentar\n2. Hablar con un agente\n0. Cancelar';
 const MENU_AGENTE = 'Llegaste al límite de tres intentos.\n*2* Hablar con un agente\n*3* Salir';
 const OPCIONES_SALDO = '¿Qué deseas hacer ahora?\n*1* Volver al menú principal\n*2* Hablar con un asesor de Cobros\n*3* Salir';
 const PEDIR_DIAS = '¿En cuántos días deseas programar tu promesa de pago? Escribe un número del 1 al 5.\n\n*0* Cancelar';
@@ -244,12 +244,17 @@ export class WhatsappService {
             return 'Consulta cancelada. Responde 4 para iniciar otra consulta de saldos.';
         }
         if (sesion.paso === 'REINTENTO') {
+            if (texto === '2') {
+                await this.chatwoot.asignarAgenteColeccion(conversacion);
+                Object.assign(sesion, { paso: 'DERIVADO', cliente_id: null, venta_id: null });
+                return CONFIRMACION_AGENTE;
+            }
             if (texto !== '1' && texto !== '4') return MENU_REINTENTO;
             sesion.paso = 'IDENTIDAD';
             return PEDIR_IDENTIDAD;
         }
         if (sesion.paso === 'IDENTIDAD') {
-            if (!/^\d{13}$/.test(texto)) return PEDIR_IDENTIDAD;
+            if (!/^\d{13}$/.test(texto.replace(/[ -]/g, ''))) return PEDIR_IDENTIDAD;
             sesion.cliente_id = await this.saldos.clienteVerificado(manager, texto, remitente);
             if (sesion.cliente_id) {
                 const cuentas = await this.saldos.listarPendientes(manager, sesion.cliente_id, 1);

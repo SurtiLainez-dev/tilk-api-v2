@@ -11,18 +11,21 @@ export class WhatsappSaldosService {
         const documento = identidad.replace(/[ -]/g, '');
         if (!/^\d{13}$/.test(documento)) return null;
 
-        const filas = await manager.query<Array<{ cliente_id: string; tel: string; cod_pais: string }>>(`
+        const filas = await manager.query<Array<{ cliente_id: string; tel: string | null; cod_pais: string | null }>>(`
             SELECT c.id AS cliente_id, t.tel, t.cod_pais
             FROM clientes c
             JOIN telefonos_clientes t ON t.cliente_id = c.id
             WHERE c.identidad IN (?, CONCAT(SUBSTRING(?,1,4), '-', SUBSTRING(?,5,4), '-', SUBSTRING(?,9)))
         `, [documento, documento, documento, documento]);
         const clientes = new Set(filas.filter(fila => {
-            const tel = fila.tel.trim();
+            const tel = fila.tel?.trim() ?? '';
             const digitos = tel.replace(/\D/g, '');
-            const pais = fila.cod_pais?.replace(/\D/g, '') ?? '';
+            const pais = fila.cod_pais?.replace(/\D/g, '').replace(/^00/, '') ?? '';
+            if (!digitos) return false;
             if (tel.startsWith('+')) return digitos === remitente;
-            if (tel.startsWith('00')) return digitos.slice(2) === remitente;
+            if (digitos.startsWith('00')) return digitos.slice(2) === remitente;
+            if ((!pais || pais === '504') && /^504\d{8}$/.test(digitos)) return digitos === remitente;
+            if (!pais && /^\d{8}$/.test(digitos)) return '504' + digitos === remitente;
             return Boolean(pais) && pais + digitos === remitente;
         }).map(fila => String(fila.cliente_id)));
         return clientes.size === 1 ? [...clientes][0] : null;
