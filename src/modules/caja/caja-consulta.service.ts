@@ -3,11 +3,19 @@ import {
     Logger,
     NotFoundException,
     BadRequestException,
+    ConflictException,
 } from '@nestjs/common';
 
 import { DataSource } from 'typeorm';
 import { fechaHonduras } from '../../common/helpers/fecha.helper.js';
 import { esDevolucionCajaChica } from './devolucion-caja-chica.js';
+
+export function esPagoEditableCajaHoy(documento: unknown, tipo: unknown, monto: unknown, forma: unknown) {
+    return [1, 2, 5].includes(Number(documento)) && tipo != null && Number(tipo) === 0 &&
+        Number(monto) > 0 && ['3', '5', '11'].includes(String(forma));
+}
+
+
 
 // ============================================
 // INTERFACES
@@ -341,14 +349,93 @@ hc.fecha DESC,
         ) as Promise<HistorialCajaRow[]>;
     }
 
+    async formasCambioCajaHoy(): Promise<Array<{ id: string; nombre: string }>> {
+        return this.dataSource.query(`
+            SELECT CAST(id AS CHAR) id, nombre
+            FROM forma_pagos WHERE id IN (3, 5, 11)
+            ORDER BY id = 3 DESC, nombre
+        `);
+    }
+
+    async cambiarFormaCajaHoy(slug: string, id: string, anterior: string, destino: string, fecha: string, usuario: string) {
+        if (!/^[1-9]\d{0,19}$/.test(id) || BigInt(id) > 18446744073709551615n ||
+            !['3', '5', '11'].includes(anterior) || !['3', '5', '11'].includes(destino) || anterior === destino) {
+            throw new BadRequestException('Selecciona otra forma de pago válida.');
+        }
+
+        return this.dataSource.transaction('READ COMMITTED', async manager => {
+            const [caja] = await manager.query(`
+                SELECT CAST(id AS CHAR) id, activa, ROUND(COALESCE(total, 0), 2) total
+                FROM cajas WHERE slug = ? FOR UPDATE
+            `, [slug]);
+            if (!caja) throw new NotFoundException('Caja no encontrada.');
+            if (Number(caja.activa) !== 1) throw new ConflictException('La caja está desactivada.');
+
+            const hoy = fechaHonduras().fecha;
+            if (fecha !== hoy) throw new ConflictException('Actualiza el listado para consultar el día actual.');
+            const [cierre] = await manager.query(
+                'SELECT id FROM cierre_cajas WHERE cajas_id = ? AND fecha = ? LIMIT 1 FOR UPDATE', [caja.id, hoy],
+            );
+            if (cierre) throw new ConflictException('La caja ya tiene un cierre para hoy.');
+
+            const [mov] = await manager.query(`
+                SELECT CAST(forma_pago_id AS CHAR) forma, tipo_documento, tipo, CAST(factura_id AS CHAR) factura_id,
+                       ROUND(total, 2) monto, historial
+                FROM historial_cajas WHERE id = ? AND cajas_id = ? AND fecha = ? FOR UPDATE
+            `, [id, caja.id, hoy]);
+            if (!mov) throw new NotFoundException('Movimiento de hoy no encontrado en esta caja.');
+            if (mov.forma !== anterior) throw new ConflictException('La forma de pago cambió. Actualiza el historial.');
+            if (!esPagoEditableCajaHoy(mov.tipo_documento, mov.tipo, mov.monto, mov.forma)) {
+                throw new BadRequestException('Solo se pueden editar ingresos de factura, abono o anticipo en efectivo o POS.');
+            }
+            const [forma] = await manager.query('SELECT id FROM forma_pagos WHERE id = ?', [destino]);
+            if (!forma) throw new NotFoundException('Forma de pago no encontrada.');
+
+            const monto = Math.round(Number(mov.monto) * 100);
+            const saldo = Math.round(Number(caja.total) * 100);
+            const ajuste = destino === '3' ? monto : anterior === '3' ? -monto : 0;
+            if (![monto, saldo, saldo + ajuste].every(Number.isSafeInteger) || (ajuste < 0 && saldo + ajuste < 0)) {
+                throw new ConflictException('La caja no tiene efectivo suficiente para cambiar este pago.');
+            }
+            const cambio = `Forma ${anterior}→${destino}, usuario ${usuario}, ${hoy}`;
+            const historial = [mov.historial, cambio].filter(Boolean).join(' | ');
+            if ([...historial].length > 250) {
+                throw new ConflictException('El historial del movimiento no tiene espacio para registrar el cambio.');
+            }
+
+            await manager.query(
+                'UPDATE historial_cajas SET forma_pago_id = ?, historial = ?, updated_at = NOW() WHERE id = ?',
+                [destino, historial, id],
+            );
+
+            // El recibo DXC incluido en la factura es informativo y tiene importe cero.
+            if (Number(mov.tipo_documento) === 1 && mov.factura_id) {
+                await manager.query(`
+                    UPDATE historial_cajas hc
+                    JOIN recibos r ON r.id = hc.recibo_id AND r.caja_id = hc.cajas_id
+                    JOIN factura_ventas f ON f.venta_id = r.venta_id AND f.caja_id = hc.cajas_id
+                    SET hc.forma_pago_id = ?, hc.updated_at = NOW()
+                    WHERE f.id = ? AND hc.cajas_id = ? AND hc.fecha = ? AND hc.forma_pago_id = ?
+                      AND hc.tipo_documento = 2 AND hc.tipo = 0 AND hc.total = 0
+                      AND EXISTS (SELECT 1 FROM cuerpo_pagos_extras extra WHERE extra.recibo_id = r.id)
+                `, [destino, mov.factura_id, caja.id, hoy, anterior]);
+            }
+            if (ajuste !== 0) {
+                await manager.query('UPDATE cajas SET total = ?, updated_at = NOW() WHERE id = ?',
+                    [((saldo + ajuste) / 100).toFixed(2), caja.id]);
+            }
+            return { forma_pago_id: destino };
+        });
+    }
+
     async consultarCajasHoy() {
         const { fecha } = this.fechaConsulta();
         const filas: Array<{
-            slug: string; codigo: string; sucursal: string | null; saldo_actual: number;
+            slug: string; codigo: string; sucursal: string | null; saldo_actual: number; activa: number | null;
             tipo_documento: number; tipo: number | null; forma_pago_id: number;
             importe: number | string; movimientos: number | string;
         }> = await this.dataSource.query(`
-            SELECT c.slug, c.codigo, s.nombre sucursal, c.total saldo_actual,
+            SELECT c.slug, c.codigo, s.nombre sucursal, c.total saldo_actual, c.activa,
                    h.tipo_documento, h.tipo, h.forma_pago_id, h.importe, h.movimientos
             FROM cajas c
             LEFT JOIN sucursals s ON s.id = c.sucursal_id
@@ -361,13 +448,13 @@ hc.fecha DESC,
             ORDER BY s.nombre, c.codigo, c.id
         `, [fecha]);
         const cajas = new Map<string, {
-            slug: string; codigo: string; sucursal: string | null; saldo_actual: number;
+            slug: string; codigo: string; sucursal: string | null; saldo_actual: number; activa: number | null;
             ingresos: number; egresos: number; movimientos: number;
         }>();
         for (const fila of filas) {
-            const { slug, codigo, sucursal, saldo_actual } = fila;
+            const { slug, codigo, sucursal, saldo_actual, activa } = fila;
             const caja = cajas.get(slug) ?? {
-                slug, codigo, sucursal, saldo_actual: this.dinero(this.numero(saldo_actual)),
+                slug, codigo, sucursal, activa, saldo_actual: this.dinero(this.numero(saldo_actual)),
                 ingresos: 0, egresos: 0, movimientos: 0,
             };
             const movimientos = this.numero(fila.movimientos);
