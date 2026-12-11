@@ -219,26 +219,27 @@ export class PostearCuentaProcesarService {
 
             const inicial = this.centavos(pago.pago_inicial, 'pago_inicial');
             const saldo = this.centavos(pago.saldo_actual, 'saldo_actual');
+            const abonado = this.centavos(pago.total_abonado, 'total_abonado');
+            capitalOriginal += inicial;
+            totalAbonado += abonado;
+
+            if (estado === 3) {
+                if (saldo !== 0) {
+                    throw new ConflictException('Una obligación cancelada conserva saldo.');
+                }
+                continue;
+            }
+
             const capital = this.centavos(pago.saldo_cap, 'saldo_cap');
             const mora = this.centavos(pago.mora, 'mora');
-            const abonado = this.centavos(pago.total_abonado, 'total_abonado');
-
             if (capital + mora !== saldo) {
                 throw new ConflictException('Una obligación tiene saldos inconsistentes.');
             }
 
-            capitalOriginal += inicial;
-            totalAbonado += abonado;
-
-            if (estado < 3) {
-                saldoActual += saldo;
-                saldoActualCapital += capital;
-
-                if (saldo > 0) {
-                    hayPendientes = true;
-                }
-            } else if (saldo !== 0) {
-                throw new ConflictException('Una obligación cancelada conserva saldo.');
+            saldoActual += saldo;
+            saldoActualCapital += capital;
+            if (saldo > 0) {
+                hayPendientes = true;
             }
 
             // Acumular las obligaciones en mora.
