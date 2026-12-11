@@ -7,6 +7,8 @@ import { WhatsappSaldosService } from './services/whatsapp-saldos.service.js';
 import { DESPEDIDA, MENU_PRINCIPAL, navegarGarantias, type PasoGarantias } from './whatsapp-garantias.js';
 import { DepositosWhatsappService } from '../web-publica/depositos-whatsapp.service.js';
 
+const CONFIRMACION_AGENTE = 'Un agente de Colección se pondrá en contacto contigo por este chat en un máximo de 15 minutos.';
+
 type Paso = 'INICIO' | 'IDENTIDAD' | 'CUENTA' | 'REINTENTO' | 'AGENTE' | 'OPCIONES_SALDO'
     | 'PROMESA_DIAS' | 'LIMITE_PROMESA' | 'DERIVADO' | 'DEPOSITO_AVISO' | 'DEPOSITO_ID' | 'PRECIO_CIUDAD'
     | 'FIN_TRAMITE' | PasoGarantias;
@@ -161,7 +163,7 @@ export class WhatsappService {
                 }
                 await this.chatwoot.asignarAgenteColeccion(conversacion);
                 sesion.paso = 'DERIVADO';
-                return null;
+                return CONFIRMACION_AGENTE;
             }
             case 'MENU_GARANTIAS':
             case 'CREAR_GARANTIA':
@@ -181,7 +183,7 @@ export class WhatsappService {
                 if (texto === '2') {
                     await this.chatwoot.asignarAgenteColeccion(conversacion);
                     Object.assign(sesion, { paso: 'DERIVADO', cliente_id: null, venta_id: null });
-                    return 'Dejamos tu solicitud en esta conversación para que un agente pueda ayudarte.';
+                    return CONFIRMACION_AGENTE;
                 }
                 if (texto === '0' || texto === '3' || texto.toLowerCase() === 'salir') {
                     Object.assign(sesion, { paso: 'FINALIZADO', cliente_id: null, venta_id: null, intentos: 0 });
@@ -228,7 +230,7 @@ export class WhatsappService {
                 if (texto === '3' || texto === '5') {
                     await this.chatwoot.asignarAgenteColeccion(conversacion);
                     sesion.paso = 'DERIVADO';
-                    return null;
+                    return CONFIRMACION_AGENTE;
                 }
                 if (texto !== '4') return MENU_PRINCIPAL;
                 sesion.paso = 'IDENTIDAD';
