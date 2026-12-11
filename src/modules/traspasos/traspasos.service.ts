@@ -4,33 +4,19 @@ import { DataSource, EntityManager } from 'typeorm';
 import type { AuthenticatedUser } from '../../auth/auth.service.js';
 import { fechaHonduras } from '../../common/helpers/fecha.helper.js';
 
-const recibido = 'TRASPASO RECIBIDO';
-const enviado = 'CASO ENVIADO';
-const enviadoNotario = 'ENVIADO AL NOTARIO';
-const retornado = 'CASO RETORNADO EXITOSAMENTE';
-const alIp = 'CASO ENVIADO AL IP';
-const paraEntrega = 'LISTO PARA ENTREGA';
-const entregado = 'ENTREGADO';
-const rechazos = ['NO PROCEDE - VENTA NO CANCELADA', 'NO PROCEDE - FALTA DOCUMENTACION'];
-const transiciones: Record<string, string[]> = {
-    CREADO: [recibido, ...rechazos],
-    REENVIADO: [recibido, ...rechazos],
-    [recibido]: [enviado],
-    [enviado]: [enviadoNotario, ...rechazos],
-    [enviadoNotario]: [retornado, alIp, ...rechazos],
-    [retornado]: [alIp],
-    [alIp]: [paraEntrega, ...rechazos],
-    [paraEntrega]: [entregado],
-};
+import { recibido, enviado, enviadoNotario, espera, alIp, completado, paraEntrega, entregado,
+    requierenMotivo, transiciones, seguimiento, flujo } from './traspasos-flujo.js';
+
 const fechasCaso: Record<string, string> = {
-    [enviadoNotario]: 'fecha_enviado', [alIp]: 'fecha_enviado_ip',
+    [enviado]: 'fecha_enviado', [alIp]: 'fecha_enviado_ip',
     [paraEntrega]: 'fecha_recibido', [entregado]: 'fecha_entregado',
 };
 const etapasLote = [
-    { anterior: recibido, siguiente: enviadoNotario, fecha: 'fecha_enviado_bufete' },
-    { anterior: enviadoNotario, siguiente: retornado, fecha: 'fecha_retornado_bufete' },
-    { anterior: retornado, siguiente: alIp, fecha: 'fecha_enviado_ip' },
-    { anterior: alIp, siguiente: paraEntrega, fecha: 'fecha_recibida' },
+    { anterior: recibido, siguiente: enviado, fecha: 'fecha_enviado_bufete' },
+    { anterior: enviado, siguiente: enviadoNotario, fecha: 'fecha_enviado_notario' },
+    { anterior: enviadoNotario, siguiente: espera, fecha: 'fecha_retornado_bufete' },
+    { anterior: espera, siguiente: alIp, fecha: 'fecha_enviado_ip' },
+    { anterior: alIp, siguiente: completado, fecha: 'fecha_recibida' },
 ];
 type LoteCaso = { estado_miembro?: string | null; fecha_enviado_bufete?: string | null; fecha_retornado_bufete?: string | null;
     fecha_enviado_ip_lote?: string | null; fecha_inscrita_ip?: string | null; fecha_recibida?: string | null };
@@ -43,18 +29,18 @@ const ultimoLoteCaso = `LEFT JOIN proceso_traspaso_lote_cuerpos b ON b.id=(
 
 function estadoOperativo(estado: string, lote: LoteCaso) {
     // Los lotes antiguos podían avanzar sin actualizar el estado del expediente.
-    if (![enviado, enviadoNotario, retornado, alIp].includes(estado)) return estado;
+    if (!['CASO ENVIADO', 'CASO RETORNADO EXITOSAMENTE', 'CASO ENVIADO AL IP'].includes(estado)) return estado;
     if (lote.estado_miembro === 'RECHAZADA') return 'RECHAZADO';
-    if (lote.fecha_recibida && lote.estado_miembro === 'OK') return paraEntrega;
-    if (estado === alIp || lote.fecha_enviado_ip_lote || lote.fecha_inscrita_ip) return alIp;
-    if (estado === retornado || lote.fecha_retornado_bufete) return retornado;
-    return lote.fecha_enviado_bufete ? enviadoNotario : estado;
+    if (estado === 'CASO ENVIADO') return enviado;
+    if (lote.fecha_recibida && lote.estado_miembro === 'OK') return completado;
+    if (estado === 'CASO ENVIADO AL IP' || lote.fecha_enviado_ip_lote || lote.fecha_inscrita_ip) return alIp;
+    return espera;
 }
 
 type CasoFila = { id: string; estado: string };
 type LoteFila = {
     id: string; cod: string;
-    fecha_enviado_bufete: string | null; fecha_retornado_bufete: string | null;
+    fecha_enviado_bufete: string | null; fecha_enviado_notario: string | null; fecha_retornado_bufete: string | null;
     fecha_enviado_ip: string | null; fecha_inscrita_ip: string | null; fecha_recibida: string | null;
 };
 type Miembro = { id: string; proceso_traspaso_id: string; estado: string; estado_caso: string };
@@ -76,7 +62,7 @@ export class TraspasosService {
 
     private async consultarCasos(condicion: string, valores: string[], detalle = false) {
         const filas = await this.db.query<Array<Record<string, any> & { id: string; venta_id: string; motocicleta_id: string }>>(`
-            SELECT ${detalle ? 'p.*,' : 'p.cod,p.uuid,p.estado,p.nombre_solicitante,p.created_at,'}
+            SELECT ${detalle ? 'p.*,' : 'p.cod,p.uuid,p.estado,p.nombre_solicitante,p.created_at,p.updated_at,'}
                    ${datosLoteCaso},CAST(p.id AS CHAR) id,CAST(p.venta_id AS CHAR) venta_id,CAST(p.motocicleta_id AS CHAR) motocicleta_id,
                    v.cod venta_cod,v.total venta_total,v.saldo_actual,v.slug venta_slug,
                    s.nombre sucursal,c.nombres,c.apellidos,c.identidad,c.fecha_nacimiento,
@@ -117,18 +103,20 @@ export class TraspasosService {
     }
 
     async listar() {
-        return { traspasos: await this.consultarCasos("p.estado <> 'ENTREGADO'", []) };
+        return { traspasos: await this.consultarCasos('1=1', []) };
     }
 
     async detalle(uuid: string) {
         if (!/^[a-f0-9-]{36}$/i.test(uuid)) throw new NotFoundException('Expediente no encontrado.');
         const [caso] = await this.consultarCasos('p.uuid=?', [uuid], true);
         if (!caso) throw new NotFoundException('Expediente no encontrado.');
-        const [comentarios, facturas] = await Promise.all([
+        const [comentarios, facturas, movimientos] = await Promise.all([
             this.db.query('SELECT CAST(id AS CHAR) id,user,comentario,created_at FROM proceso_traspaso_comentarios WHERE proceso_traspaso_id=? ORDER BY id', [caso.id]),
             this.db.query('SELECT CAST(id AS CHAR) id,total FROM factura_ventas WHERE venta_id=? ORDER BY id', [caso.venta.id]),
+            this.db.query('SELECT CAST(id AS CHAR) id,estado_anterior,estado_nuevo,usuario,motivo,ocurrido_at FROM proceso_traspaso_movimientos WHERE proceso_traspaso_id=? ORDER BY id DESC', [caso.id]),
         ]);
-        return { traspaso: { ...caso, proceso_traspaso_comentarios: comentarios, venta: { ...caso.venta, factura_ventas: facturas } } };
+        return { traspaso: { ...caso, seguimiento: seguimiento(caso.estado), movimientos,
+            proceso_traspaso_comentarios: comentarios, venta: { ...caso.venta, factura_ventas: facturas } } };
     }
 
     private estadoLote(lote: LoteFila) {
@@ -136,12 +124,14 @@ export class TraspasosService {
         if (lote.fecha_inscrita_ip) return 'INSCRITO EN IP';
         if (lote.fecha_enviado_ip) return 'ENVIADO AL IP';
         if (lote.fecha_retornado_bufete) return 'RETORNADO BUFETE';
+        if (lote.fecha_enviado_notario) return enviadoNotario;
         return lote.fecha_enviado_bufete ? 'ENVIADO BUFETE' : 'CREADO';
     }
 
     private encabezados(gestor: EntityManager, loteId?: string) {
         return gestor.query<LoteFila[]>(`SELECT l.*,CAST(l.id AS CHAR) id,
             DATE_FORMAT(l.fecha_enviado_bufete,'%Y-%m-%d') fecha_enviado_bufete,
+            DATE_FORMAT(l.fecha_enviado_notario,'%Y-%m-%d') fecha_enviado_notario,
             DATE_FORMAT(l.fecha_retornado_bufete,'%Y-%m-%d') fecha_retornado_bufete,
             DATE_FORMAT(l.fecha_enviado_ip,'%Y-%m-%d') fecha_enviado_ip,
             DATE_FORMAT(l.fecha_inscrita_ip,'%Y-%m-%d') fecha_inscrita_ip,
@@ -235,6 +225,9 @@ export class TraspasosService {
         const fecha = fechasCaso[siguiente];
         await gestor.query(`UPDATE proceso_traspasos SET estado=?,updated_at=CURRENT_TIMESTAMP${fecha ? `,${fecha}=?` : ''} WHERE id=?`,
             [siguiente, ...(fecha ? [fechaHonduras().fecha] : []), caso.id]);
+        await gestor.query(`INSERT INTO proceso_traspaso_movimientos
+            (proceso_traspaso_id,estado_anterior,estado_nuevo,usuario,motivo)
+            VALUES (?,?,?,?,?)`, [caso.id, caso.estado, siguiente, usuario.usuario, comentario || null]);
         await gestor.query(`INSERT INTO proceso_traspaso_comentarios (proceso_traspaso_id,user,comentario,created_at,updated_at)
             VALUES (?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, [caso.id, usuario.usuario, comentario || `Cambio de estado a ${siguiente}`]);
         await gestor.query(`INSERT INTO t_k_task_activities (task_id,project_id,user_id,accion,campo,valor_anterior,valor_nuevo,detalle,created_at,updated_at)
@@ -248,7 +241,7 @@ export class TraspasosService {
         const siguiente = datos.estado;
         if (typeof siguiente !== 'string') throw new BadRequestException('Selecciona un estado.');
         const comentario = texto(datos.comentario, 2000);
-        if (rechazos.includes(siguiente) && !comentario) throw new BadRequestException('Indica el motivo del rechazo.');
+        if (requierenMotivo.includes(siguiente) && !comentario) throw new BadRequestException('Indica el motivo de la devolución o del bloqueo.');
         const cambio = await this.db.transaction(async gestor => {
             const [caso] = await gestor.query<CasoFila[]>('SELECT CAST(id AS CHAR) id,estado FROM proceso_traspasos WHERE id=? FOR UPDATE', [casoId]);
             if (!caso) throw new NotFoundException('Expediente no encontrado.');
@@ -257,14 +250,14 @@ export class TraspasosService {
                 FROM proceso_traspasos p ${ultimoLoteCaso} WHERE p.id=?`, [casoId]);
             const actual = estadoOperativo(caso.estado, loteCaso ?? {});
             if (!transiciones[actual]?.includes(siguiente)) throw new ConflictException('El expediente cambió de estado. Actualiza el tablero.');
-            if (siguiente === enviado) {
+            if (siguiente === enviado && [recibido, 'CREADO', 'REENVIADO'].includes(actual)) {
                 const [lote] = await gestor.query("SELECT id FROM proceso_traspaso_lote_cuerpos WHERE proceso_traspaso_id=? AND estado<>'RECHAZADA' LIMIT 1", [casoId]);
                 if (lote) throw new ConflictException('Registra el envío desde el lote.');
             }
-            await this.registrar(gestor, caso, siguiente, comentario, usuario);
-            if (rechazos.includes(siguiente)) {
+            await this.registrar(gestor, { ...caso, estado: actual }, siguiente, comentario, usuario);
+            if (siguiente.startsWith('NO PROCEDE') || siguiente === 'CREADO') {
                 await gestor.query("UPDATE proceso_traspaso_lote_cuerpos SET estado='RECHAZADA',updated_at=CURRENT_TIMESTAMP WHERE proceso_traspaso_id=? AND estado='ENVIADA'", [casoId]);
-            } else if (siguiente === paraEntrega) {
+            } else if (siguiente === completado) {
                 await gestor.query("UPDATE proceso_traspaso_lote_cuerpos SET estado='OK',updated_at=CURRENT_TIMESTAMP WHERE proceso_traspaso_id=? AND estado='ENVIADA'", [casoId]);
             }
             return true;
@@ -283,30 +276,30 @@ export class TraspasosService {
             const [lote] = await gestor.query<LoteFila[]>('SELECT * FROM proceso_traspaso_lotes WHERE id=? FOR UPDATE', [loteId]);
             if (!lote) throw new NotFoundException('Lote no encontrado.');
             const pendiente = lote.fecha_recibida ? null
-                : lote.fecha_enviado_ip || lote.fecha_inscrita_ip ? etapasLote[3]
-                : lote.fecha_retornado_bufete ? etapasLote[2]
+                : lote.fecha_enviado_ip || lote.fecha_inscrita_ip ? etapasLote[4]
+                : lote.fecha_retornado_bufete ? etapasLote[3]
+                : lote.fecha_enviado_notario ? etapasLote[2]
                 : lote.fecha_enviado_bufete ? etapasLote[1]
                 : etapasLote[0];
-            const envioDirecto = pendiente === etapasLote[1] && destino.siguiente === alIp;
-            const etapa = envioDirecto ? { ...destino, anterior: enviadoNotario } : destino;
-            if (pendiente !== destino && !envioDirecto) throw new ConflictException('El lote cambió de etapa. Actualízalo antes de continuar.');
+            const etapa = destino;
+            if (pendiente !== destino) throw new ConflictException('El lote cambió de etapa. Actualízalo antes de continuar.');
             const miembros = await gestor.query<Miembro[]>(`SELECT CAST(b.id AS CHAR) id,CAST(p.id AS CHAR) proceso_traspaso_id,
                 b.estado,p.estado estado_caso FROM proceso_traspaso_lote_cuerpos b
                 JOIN proceso_traspasos p ON p.id=b.proceso_traspaso_id
                 WHERE b.proceso_traspaso_lotes_id=? AND b.estado<>'RECHAZADA' ORDER BY p.id FOR UPDATE`, [loteId]);
             if (!miembros.length) throw new ConflictException('El lote no tiene casos para procesar.');
-            const flujo = [recibido, enviado, enviadoNotario, retornado, alIp, paraEntrega, entregado];
+            const orden: string[] = flujo.map(([estado]) => estado);
             for (const miembro of miembros) {
                 const actual = estadoOperativo(miembro.estado_caso, { ...lote, estado_miembro: miembro.estado,
                     fecha_enviado_ip_lote: lote.fecha_enviado_ip });
-                if (actual === etapa.anterior || (envioDirecto && actual === retornado)) {
-                    await this.registrar(gestor, { id: miembro.proceso_traspaso_id, estado: miembro.estado_caso }, etapa.siguiente, comentario, usuario);
+                if (actual === etapa.anterior) {
+                    await this.registrar(gestor, { id: miembro.proceso_traspaso_id, estado: actual }, etapa.siguiente, comentario, usuario);
                     ids.push(miembro.proceso_traspaso_id);
-                } else if (flujo.indexOf(actual) < flujo.indexOf(etapa.siguiente)) {
+                } else if (orden.indexOf(actual) < orden.indexOf(etapa.siguiente)) {
                     throw new ConflictException('Hay expedientes con un estado incompatible con el avance del lote.');
                 }
             }
-            if (etapa.siguiente === paraEntrega) {
+            if (etapa.siguiente === completado) {
                 await gestor.query("UPDATE proceso_traspaso_lote_cuerpos SET estado='OK',updated_at=CURRENT_TIMESTAMP WHERE proceso_traspaso_lotes_id=? AND estado='ENVIADA'", [loteId]);
             }
             await gestor.query(`UPDATE proceso_traspaso_lotes SET ${etapa.fecha}=?,updated_at=CURRENT_TIMESTAMP WHERE id=?`, [fechaHonduras().fecha, loteId]);
