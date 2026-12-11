@@ -242,7 +242,7 @@ export class FondeoCajaChicaService {
             await this.bloquearEmpresa(em, empresa);
             const fondo = await this.consulta.fondo(empresa, slug, em, true);
             const [original] = await em.query(
-                `SELECT CAST(g.id AS CHAR) gasto, g.estado, CAST(m.importe AS CHAR) importe,
+                `SELECT CAST(g.id AS CHAR) gasto, g.estado, COALESCE(m.revisado_at, g.revisado_at) revisado_at, CAST(m.importe AS CHAR) importe,
                         DATE_FORMAT(m.fecha, '%Y-%m-%d') fecha, p.slug partida, pr.correlativo reversion
                  FROM tk2_ct_movimientos_caja_chica m
                  JOIN tk2_ct_gastos g ON g.id = m.gasto_id AND g.empresa_id = m.empresa_id
@@ -256,6 +256,7 @@ export class FondeoCajaChicaService {
             if (!original) throw new NotFoundException('Gasto no encontrado en esta Caja Chica.');
             if (original.reversion) return { partida: original.reversion };
             if (original.estado !== 'REGISTRADO') throw new ConflictException('El gasto ya está revertido.');
+            if (original.revisado_at) throw new ConflictException('El gasto ya fue revisado y no se puede revertir.');
             const asignacion = await this.consulta.asignacionActual(em, empresa, fondo.id);
             if (!fondo.fecha_asignacion || fondo.fecha_finalizacion || original.fecha < fondo.fecha_asignacion ||
                 (asignacion && BigInt(asignacion.id) > BigInt(id))) {

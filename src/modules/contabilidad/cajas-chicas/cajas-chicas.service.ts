@@ -147,7 +147,8 @@ export class CajasChicasConsultaService {
                     DATE_FORMAT(g.revisado_at, '%Y-%m-%d %H:%i:%s') revisado_at,
                     u.usuario revisado_por, g.comentario_revision, g.estado estado_gasto, p0.correlativo partida_original,
                     DATE_FORMAT(m.fecha_cierre_programada, '%Y-%m-%d') fecha_cierre_programada,
-                    (r.id IS NULL AND (m.tipo IN ('ASIGNACION_INICIAL', 'AUMENTO') OR (m.tipo = 'GASTO' AND g.estado = 'REGISTRADO'))) reversible
+                    (r.id IS NULL AND (m.tipo IN ('ASIGNACION_INICIAL', 'AUMENTO') OR (m.tipo = 'GASTO' AND g.estado = 'REGISTRADO'
+                        AND m.revisado_at IS NULL AND g.revisado_at IS NULL))) reversible
              FROM tk2_ct_movimientos_caja_chica m
              JOIN tk2_ct_partidas p ON p.id = m.partida_id AND p.empresa_id = m.empresa_id
              LEFT JOIN tk2_ct_partidas p0 ON p0.id = p.partida_original_id AND p0.empresa_id = p.empresa_id
