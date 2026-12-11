@@ -68,11 +68,15 @@ export async function aperturaCiclo(manager: EntityManager, id: string, hoy: str
     const capital = sumar(cuentas.map(c => c.capital_detalle));
     const corriente = sumar(cuentas.filter(c => Number(c.dias_mora) === 0 && Number(c.saldo_actual) > 0).map(c => c.saldo_actual));
     const alDia = new Set(cuentas.filter(c => Number(c.dias_mora) === 0).map(c => c.id));
-    let recargosRegistrados = 0;
+    const [moraRegistrada] = await manager.query<Array<{ monto: number | string }>>(`
+        SELECT COALESCE(SUM(ROUND(pc.mora, 2)), 0) AS monto
+        FROM ventas v JOIN pagos_contratos pc ON pc.venta_id = v.id
+        WHERE v.cob_portafolio_id = ? AND pc.estado = 2 AND pc.mora > 0
+    `, [id]);
+    const recargosRegistrados = centavos(moraRegistrada?.monto ?? 0);
     let recargosNuevos = 0;
     let recargosNuevosAlDia = 0;
     for (const cuota of obligacionesParaMora) {
-        recargosRegistrados += centavos(cuota.mora);
         const dias = Number(cuota.dias_fin) - Number(cuota.dias_inicio);
         if (dias <= 0 || Number(cuota.is_cobro_mora) !== 1) continue;
         const diario = centavos(cuota.capital) * Math.max(0, Number(cuota.tasa_mora)) / 3000;
