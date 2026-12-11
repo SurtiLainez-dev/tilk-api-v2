@@ -28,8 +28,8 @@ type Fondo = {
 export class CajasChicasConsultaService {
     constructor(private readonly dataSource: DataSource, private readonly permisos: PermisosService) {}
 
-    async empresa(usuario: string): Promise<string> {
-        await this.permisos.verificarAccesoModulo(usuario, 'contabilidad');
+    async empresa(usuario: string, modulo: 'contabilidad' | 'auditoria' = 'contabilidad'): Promise<string> {
+        await this.permisos.verificarAccesoModulo(usuario, modulo);
         const [fila] = await this.dataSource.query(
             'SELECT CAST(datos_empresa_id AS CHAR) empresa FROM users WHERE id = ? AND estado = 1', [usuario],
         );
@@ -56,8 +56,8 @@ export class CajasChicasConsultaService {
         return caja;
     }
 
-    async listar(usuario: string): Promise<Fondo[]> {
-        const empresa = await this.empresa(usuario);
+    async listar(usuario: string, modulo?: 'auditoria'): Promise<Fondo[]> {
+        const empresa = await this.empresa(usuario, modulo);
         return this.dataSource.query(
             `SELECT ${FONDO} FROM caja_chicas c JOIN sucursals s ON s.id = c.sucursal_id
              WHERE s.empresa_contable_tk2_id = ? ORDER BY s.nombre, c.nombre, c.id`, [empresa],

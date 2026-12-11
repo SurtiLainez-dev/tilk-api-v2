@@ -1,0 +1,67 @@
+import { Body, Controller, Get, Param, Post, Req, UsePipes, ValidationPipe } from '@nestjs/common';
+import { IsBoolean, IsString, Matches, MaxLength } from 'class-validator';
+import type { AuthenticatedRequest } from '../../../auth/guards/passport-auth.guard.js';
+import { AuditoriaCajaChicaService } from './auditoria-caja-chica.service.js';
+import { FondeoCajaChicaService } from './fondeo.service.js';
+import { RevertirFondeoDto } from './fondeo.dto.js';
+
+class RevisarDto {
+    @IsBoolean()
+    revisado!: boolean;
+}
+
+class CerrarDto {
+    @Matches(/^[1-9]\d{0,19}$/)
+    asignacion_id!: string;
+
+    @IsString()
+    @Matches(/\S/)
+    @MaxLength(100)
+    destino!: string;
+
+    @IsString()
+    @Matches(/\S/)
+    @MaxLength(500)
+    comentario!: string;
+}
+
+@Controller('auditoria/cajas/chicas')
+@UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }))
+export class AuditoriaCajaChicaController {
+    constructor(private readonly auditoria: AuditoriaCajaChicaService, private readonly fondeo: FondeoCajaChicaService) {}
+
+    @Get()
+    listar(@Req() req: AuthenticatedRequest) {
+        return this.auditoria.listar(String(req.user.id));
+    }
+
+    @Get(':slug')
+    detalle(@Req() req: AuthenticatedRequest, @Param('slug') slug: string) {
+        return this.auditoria.detalle(String(req.user.id), slug);
+    }
+
+    @Get(':slug/movimientos/:id/partida')
+    lineas(@Req() req: AuthenticatedRequest, @Param('slug') slug: string, @Param('id') id: string) {
+        return this.auditoria.lineas(String(req.user.id), slug, id);
+    }
+
+    @Get(':slug/movimientos/:id/comprobante')
+    comprobante(@Req() req: AuthenticatedRequest, @Param('slug') slug: string, @Param('id') id: string) {
+        return this.auditoria.comprobante(String(req.user.id), slug, id);
+    }
+
+    @Post(':slug/movimientos/:id/revision')
+    revisar(@Req() req: AuthenticatedRequest, @Param('slug') slug: string, @Param('id') id: string, @Body() dto: RevisarDto) {
+        return this.auditoria.revisar(String(req.user.id), slug, id, dto.revisado);
+    }
+
+    @Post(':slug/movimientos/:id/reversion')
+    revertir(@Req() req: AuthenticatedRequest, @Param('slug') slug: string, @Param('id') id: string, @Body() dto: RevertirFondeoDto) {
+        return this.fondeo.revertirGasto(String(req.user.id), slug, id, dto.motivo, true);
+    }
+
+    @Post(':slug/cierre')
+    cerrar(@Req() req: AuthenticatedRequest, @Param('slug') slug: string, @Body() dto: CerrarDto) {
+        return this.auditoria.cerrar(String(req.user.id), slug, dto.asignacion_id, dto.destino.trim(), dto.comentario.trim());
+    }
+}

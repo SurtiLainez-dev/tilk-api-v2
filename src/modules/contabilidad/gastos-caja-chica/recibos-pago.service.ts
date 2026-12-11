@@ -156,6 +156,21 @@ export class RecibosPagoService {
         });
     }
 
+    async paraImprimirMovimiento(empresa: string, id: string, slug: string) {
+        if (!/^[1-9]\d{0,19}$/.test(id) || BigInt(id) > 18446744073709551615n) throw new NotFoundException('Recibo no encontrado.');
+        const [mov] = await this.db.query(
+            `SELECT CAST(g.recibo_pago_id AS CHAR) recibo, CAST(f.id AS CHAR) fondo
+             FROM tk2_ct_movimientos_caja_chica m
+             JOIN tk2_ct_gastos g ON g.empresa_id = m.empresa_id AND g.id = m.gasto_id
+             JOIN caja_chicas f ON f.id = m.caja_chica_id
+             JOIN sucursals s ON s.id = f.sucursal_id AND s.empresa_contable_tk2_id = m.empresa_id
+             WHERE m.empresa_id = ? AND m.id = ? AND COALESCE(f.slug, CONCAT('caja-', f.id)) = ?`,
+            [empresa, id, slug],
+        );
+        if (!mov?.recibo) throw new NotFoundException('Recibo no encontrado.');
+        return this.paraImprimir(empresa, mov.recibo, mov.fondo);
+    }
+
     async paraImprimir(empresa: string, id: string, fondo?: string) {
         const [recibo] = await this.consultar(this.db.manager,
             "r.empresa_id = ? AND r.id = ? AND r.estado = 'APROBADO'" + (fondo ? ' AND r.caja_chica_id = ?' : ''),

@@ -25,11 +25,11 @@ export class FondeoCajaChicaService {
         );
     }
 
-    private async bloquearEmpresa(em: EntityManager, empresa: string) {
+    async bloquearEmpresa(em: EntityManager, empresa: string) {
         await em.query('SELECT id FROM datos_empresas WHERE id = ? FOR UPDATE', [empresa]);
     }
 
-    private async cajaOrigen(em: EntityManager, slug: string, sucursal: string) {
+    async cajaOrigen(em: EntityManager, slug: string, sucursal: string) {
         const [caja] = await em.query(
             `SELECT CAST(id AS CHAR) id, CAST(CAST(total AS DECIMAL(18,2)) AS CHAR) total
              FROM cajas WHERE slug = ? AND sucursal_id = ? AND activa = 1 FOR UPDATE`,
@@ -39,12 +39,12 @@ export class FondeoCajaChicaService {
         return caja;
     }
 
-    private async verificarCierre(em: EntityManager, cajaId: string, fecha: string) {
+    async verificarCierre(em: EntityManager, cajaId: string, fecha: string) {
         const [cierre] = await em.query('SELECT id FROM cierre_cajas WHERE cajas_id = ? AND fecha = ? FOR UPDATE', [cajaId, fecha]);
         if (cierre) throw new ConflictException('La caja general ya tiene un cierre registrado para hoy.');
     }
 
-    private async historialGeneral(
+    async historialGeneral(
         em: EntityManager, caja: string, importe: string, referencia: string, fecha: string, entrada: boolean,
     ) {
         // El cierre de Caja clasifica 6/4/1 como egreso y 3/6/0 como entrada de efectivo.
@@ -232,11 +232,11 @@ export class FondeoCajaChicaService {
         });
     }
 
-    async revertirGasto(usuario: string, slug: string, id: string, motivo: string) {
+    async revertirGasto(usuario: string, slug: string, id: string, motivo: string, auditoria = false) {
         if (!/^[1-9]\d{0,19}$/.test(id) || BigInt(id) > 18446744073709551615n) {
             throw new BadRequestException('Movimiento inválido.');
         }
-        const empresa = await this.consulta.empresa(usuario);
+        const empresa = await this.consulta.empresa(usuario, auditoria ? 'auditoria' : 'contabilidad');
         const { fecha } = fechaHonduras();
         return this.db.transaction('READ COMMITTED', async em => {
             await this.bloquearEmpresa(em, empresa);
@@ -280,6 +280,15 @@ export class FondeoCajaChicaService {
                 [empresa, fondo.id, original.gasto, id, original.importe, centavosADinero(saldo),
                     centavosADinero(nuevoSaldo), fecha, motivo.trim(), usuario, empresa, partida.slug],
             );
+            await em.query('UPDATE tk2_ct_movimientos_caja_chica SET revisado_at = NULL, revisado_user_at = NULL WHERE id = ?', [id]);
+            if (auditoria) {
+                await em.query(
+                    'UPDATE tk2_ct_movimientos_caja_chica SET revisado_at = NOW(), revisado_user_at = ? WHERE id = ? OR (empresa_id = ? AND movimiento_original_id = ?)',
+                    [usuario, id, empresa, id],
+                );
+                await em.query('UPDATE tk2_ct_gastos SET revisado_at = NOW(), revisado_por = ?, comentario_revision = ? WHERE id = ?',
+                    [usuario, motivo.trim(), original.gasto]);
+            }
             return { partida: partida.correlativo };
         });
     }

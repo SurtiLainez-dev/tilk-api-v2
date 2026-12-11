@@ -5,6 +5,7 @@ import type { Request, Response } from 'express';
 import { Public } from '../../../auth/decorators/public.decorator.js';
 import { AuthService } from '../../../auth/auth.service.js';
 import type { AuthenticatedRequest } from '../../../auth/guards/passport-auth.guard.js';
+import { CajasChicasConsultaService } from '../cajas-chicas/cajas-chicas.service.js';
 import { DocumentosMultipartService } from '../../documentos/documentos-multipart.service.js';
 import { GastosCajaChicaService } from './gastos-caja-chica.service.js';
 import { ConsultarEnlaceReciboDto, GastoCajaChicaDto, ResolverEnlaceReciboDto, ResolverReciboDto, SolicitarReciboDto } from './gastos-caja-chica.dto.js';
@@ -16,7 +17,7 @@ const body = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true })
 @Controller()
 export class GastosCajaChicaController {
     constructor(private readonly gastos: GastosCajaChicaService, private readonly recibos: RecibosPagoService,
-        private readonly documentos: DocumentosMultipartService, private readonly pdf: ReciboPagoPdfService, private readonly auth: AuthService) {}
+        private readonly documentos: DocumentosMultipartService, private readonly pdf: ReciboPagoPdfService, private readonly auth: AuthService, private readonly cajasChicas: CajasChicasConsultaService) {}
 
     @Get('caja/chica/:slug')
     async resumen(@Req() req: AuthenticatedRequest, @Headers('x-caja-token') token: string,
@@ -95,6 +96,14 @@ export class GastosCajaChicaController {
         @Param('slug') slug: string, @Param('id') id: string, @Res() res: Response) {
         const ctx = await this.gastos.contextoCaja(String(req.user.id), token, slug);
         return this.enviarPdf(res, await this.recibos.paraImprimir(ctx.empresa, id, ctx.fondo));
+    }
+
+    @Get('auditoria/cajas/chicas/:slug/movimientos/:id/recibo')
+    async pdfAuditoria(@Req() req: AuthenticatedRequest, @Param('slug') slug: string, @Param('id') id: string,
+        @Res() res: Response) {
+        return this.enviarPdf(res, await this.recibos.paraImprimirMovimiento(
+            await this.cajasChicas.empresa(String(req.user.id), 'auditoria'), id, slug,
+        ));
     }
 
     @Get('contabilidad/recibos-pago/:id/pdf')

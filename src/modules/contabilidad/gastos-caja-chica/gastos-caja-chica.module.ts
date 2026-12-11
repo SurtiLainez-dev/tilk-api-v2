@@ -9,11 +9,11 @@ import { GastosCajaChicaService } from './gastos-caja-chica.service.js';
 import { RecibosPagoService } from './recibos-pago.service.js';
 import { ReciboPagoPdfService } from './recibo-pago-pdf.service.js';
 
+import { CajasChicasConsultaModule } from '../cajas-chicas/cajas-chicas.module.js';
+
 @Module({
-    imports: [AuthModule, CajaModule, DocumentosModule, PermisosModule, MotorContableModule],
+    imports: [CajasChicasConsultaModule, AuthModule, CajaModule, DocumentosModule, PermisosModule, MotorContableModule],
     controllers: [GastosCajaChicaController],
     providers: [GastosCajaChicaService, RecibosPagoService, ReciboPagoPdfService],
 })
 export class GastosCajaChicaModule {}
-
-
