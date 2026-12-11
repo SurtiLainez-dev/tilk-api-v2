@@ -45,7 +45,9 @@ export async function cuentasCiclo(manager: EntityManager, id: string, hoy: stri
 }
 
 export async function aperturaCiclo(manager: EntityManager, id: string, hoy: string, fin: string) {
-    const cuentas = await cuentasCiclo(manager, id, hoy);
+    const cuentas = (await cuentasCiclo(manager, id, hoy))
+        .filter(cuenta => [1, 2].includes(Number(cuenta.estado)) && Number(cuenta.saldo_actual) > 0);
+    const cuentasActivas = new Set(cuentas.map(cuenta => cuenta.id));
     const obligacionesParaMora = await manager.query<Array<{
         id: string; venta_id: string; segmento_id: string | null; fecha_pago: string;
         saldo: string; capital: string; mora: string; dias_inicio: number; dias_fin: number;
@@ -62,7 +64,7 @@ export async function aperturaCiclo(manager: EntityManager, id: string, hoy: str
           AND pc.estado IN (1,2) AND pc.saldo_actual>0 AND pc.fecha_pago<=?
         ORDER BY v.id, pc.fecha_pago, pc.id
     `, [hoy, fin, id, fin]);
-    const cuotas = obligacionesParaMora.filter(c => c.fecha_pago >= hoy && c.fecha_pago <= fin);
+    const cuotas = obligacionesParaMora.filter(c => cuentasActivas.has(c.venta_id) && c.fecha_pago >= hoy && c.fecha_pago <= fin);
     const centavos = (valor: unknown) => Math.round(Number(valor) * 100);
     const sumar = (valores: unknown[]) => valores.reduce<number>((a, b) => a + centavos(b), 0) / 100;
     const capital = sumar(cuentas.map(c => c.capital_detalle));
