@@ -6,12 +6,13 @@ import { ChatwootService } from './services/chatwoot.service.js';
 import { WhatsappSaldosService } from './services/whatsapp-saldos.service.js';
 import { DESPEDIDA, MENU_PRINCIPAL, navegarGarantias, type PasoGarantias } from './whatsapp-garantias.js';
 import { DepositosWhatsappService } from '../web-publica/depositos-whatsapp.service.js';
+import { TraspasoConsultaService } from '../web-publica/traspaso-consulta.service.js';
 
 const CONFIRMACION_AGENTE = 'Un agente de Colección se pondrá en contacto contigo por este chat en un máximo de 15 minutos.';
 
 type Paso = 'INICIO' | 'IDENTIDAD' | 'CUENTA' | 'REINTENTO' | 'AGENTE' | 'OPCIONES_SALDO'
     | 'PROMESA_DIAS' | 'LIMITE_PROMESA' | 'DERIVADO' | 'DEPOSITO_AVISO' | 'DEPOSITO_ID' | 'PRECIO_CIUDAD'
-    | 'FIN_TRAMITE' | PasoGarantias;
+    | 'TRASPASO_ID' | 'TRASPASO_MOTO' | 'TRASPASO_FIN' | 'FIN_TRAMITE' | PasoGarantias;
 type Sesion = {
     conversacion_id: string;
     ultimo_mensaje_id: string;
@@ -33,6 +34,8 @@ const LIMITE_PROMESA = 'Ya programaste dos promesas de pago por WhatsApp este me
 const CERRAR_TRAMITE = '\n\n*1* Volver al menú principal\n*0* Salir';
 const AVISO_DEPOSITO = 'Si pagaste por banca en línea o mediante un Agente Atlántida directamente a tu cuenta de SURTIDORA LAINEZ, el pago se aplica automáticamente. Puedes revisar tus saldos desde el menú principal.\n\nSi necesitas enviar un comprobante para revisión, responde *2* para continuar.' + CERRAR_TRAMITE;
 const IDENTIDAD_DEPOSITO = PEDIR_DOCUMENTO + CERRAR_TRAMITE;
+const IDENTIDAD_TRASPASO = 'Para consultar tu traspaso, envía tu documento. ' + PEDIR_DOCUMENTO + CERRAR_TRAMITE;
+const OPCIONES_TRASPASO = '\n\n*1* Volver a comenzar\n*2* Menú principal\n*0* Salir';
 const SOLO_TEXTO = 'En este paso solo podemos recibir mensajes de texto. Escribe tu respuesta para continuar.';
 
 function objeto(value: unknown): Record<string, unknown> {
@@ -47,6 +50,7 @@ export class WhatsappService {
         private readonly chatwoot: ChatwootService,
         private readonly saldos: WhatsappSaldosService,
         private readonly depositos: DepositosWhatsappService,
+        private readonly traspasos: TraspasoConsultaService,
     ) {}
 
     async procesarWebhook(payload: Record<string, unknown>) {
@@ -113,12 +117,74 @@ export class WhatsappService {
         return recibido;
     }
 
+    private async listarMotos(manager: EntityManager, cliente: string, pagina: number) {
+        const motos = await this.traspasos.listar(manager, cliente);
+        const inicio = (pagina - 1) * 15;
+        const items = motos.slice(inicio, inicio + 15);
+        if (!items.length) return null;
+        return [
+            '*Tus motocicletas*',
+            ...items.map(moto => `*${moto.id}* · ${moto.modelo?.slice(0, 60) ?? 'Modelo sin registrar'} · ${moto.color?.slice(0, 35) ?? 'Sin color'} · chasis ${moto.chasis?.slice(0, 32) ?? 'sin registrar'}`),
+            '',
+            'Escribe el número que aparece junto a tu moto.',
+            ...(motos.length > inicio + 15 ? [`Escribe *lista ${pagina + 1}* para ver más motocicletas.`] : []),
+            'Escribe *menú* para volver o *0* para salir.',
+        ].join('\n');
+    }
+
     private opcionesSaldo(sesion: Sesion) {
         return OPCIONES_SALDO + (sesion.venta_id ? '\n*4* Programar una promesa de pago' : '');
     }
 
     private async responder(manager: EntityManager, sesion: Sesion, texto: string, remitente: string, conversacion: number) {
         switch (sesion.paso) {
+            case 'TRASPASO_ID':
+            case 'TRASPASO_MOTO':
+            case 'TRASPASO_FIN':
+                if (texto === '0') {
+                    Object.assign(sesion, { paso: 'FINALIZADO', cliente_id: null, venta_id: null, intentos: 0 });
+                    return DESPEDIDA;
+                }
+                if ((sesion.paso === 'TRASPASO_FIN' && texto === '2') || (sesion.paso === 'TRASPASO_ID' && texto === '1') || texto.toLowerCase() === 'menu') {
+                    Object.assign(sesion, { paso: 'INICIO', cliente_id: null, venta_id: null, intentos: 0 });
+                    return MENU_PRINCIPAL;
+                }
+                if (sesion.paso === 'TRASPASO_FIN') {
+                    if (texto !== '1') return 'Elige cómo continuar.' + OPCIONES_TRASPASO;
+                    sesion.paso = 'TRASPASO_ID';
+                    return IDENTIDAD_TRASPASO;
+                }
+                if (sesion.paso === 'TRASPASO_ID') {
+                    if (!/^\d{13,14}$/.test(texto.replace(/[ -]/g, ''))) return IDENTIDAD_TRASPASO;
+                    const cliente = await this.saldos.clienteVerificado(manager, texto, remitente);
+                    if (!cliente) {
+                        if (++sesion.intentos >= 3) {
+                            sesion.paso = 'AGENTE';
+                            return SIN_COINCIDENCIA + '\n\n' + MENU_AGENTE;
+                        }
+                        return SIN_COINCIDENCIA + '\n\n' + IDENTIDAD_TRASPASO;
+                    }
+                    const lista = await this.listarMotos(manager, cliente, 1);
+                    if (!lista) {
+                        sesion.paso = 'TRASPASO_FIN';
+                        return 'No encontramos motocicletas asociadas a tu documento.' + OPCIONES_TRASPASO;
+                    }
+                    Object.assign(sesion, { paso: 'TRASPASO_MOTO', cliente_id: cliente, intentos: 0 });
+                    return lista;
+                }
+                if (sesion.cliente_id && /^lista [1-9]\d?$/i.test(texto)) {
+                    return await this.listarMotos(manager, sesion.cliente_id, Number(texto.slice(6)))
+                        ?? 'No hay motocicletas en esa página. Escribe *lista 1* para volver.';
+                }
+                if (!sesion.cliente_id || !/^[1-9]\d{0,19}$/.test(texto)) {
+                    return 'Escribe el número de una motocicleta de la lista, *menú* para volver o *0* para salir.';
+                }
+                {
+                    const enlace = await this.traspasos.enlaceWhatsapp(manager, sesion.cliente_id, texto);
+                    Object.assign(sesion, { paso: 'TRASPASO_FIN', cliente_id: null });
+                    return (enlace ? 'Consulta el estado de tu traspaso aquí:\n' + enlace
+                        : 'No hay un traspaso iniciado para esa motocicleta a tu nombre.') + OPCIONES_TRASPASO;
+                }
             case 'FIN_TRAMITE':
             case 'DEPOSITO_AVISO':
             case 'DEPOSITO_ID':
@@ -220,6 +286,10 @@ export class WhatsappService {
                 return `Registramos tu promesa de pago para el *${resultado.fecha}*.\n\n` + OPCIONES_SALDO;
             }
             case 'INICIO':
+                if (texto === '6') {
+                    Object.assign(sesion, { paso: 'TRASPASO_ID', cliente_id: null, venta_id: null, intentos: 0 });
+                    return IDENTIDAD_TRASPASO;
+                }
                 if (texto === '1') {
                     sesion.paso = 'FIN_TRAMITE';
                     return 'Para agilizar tu atención, puedes crear tu ficha de garantía desde este enlace:\n\nhttps://surtilainez.com/utilidades/garantias/nueva' + CERRAR_TRAMITE;

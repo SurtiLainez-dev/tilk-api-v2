@@ -8,6 +8,7 @@ export const MENU_PRINCIPAL = [
     '3️⃣ Consultar el precio de un artículo.',
     '4️⃣ Consultar saldos de mis cuentas.',
     '5️⃣ Hablar con un agente.',
+    '6️⃣ Consultar el estado de un traspaso.',
     '',
     'Por favor, responde con el número de la opción que necesitas.',
     '¡Gracias por confiar en nosotros!',

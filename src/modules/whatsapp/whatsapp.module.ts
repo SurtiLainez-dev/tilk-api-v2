@@ -10,6 +10,7 @@ import { WhatsappClientesService } from './services/whatsapp-clientes.service.js
 import { WhatsappSaldosService } from './services/whatsapp-saldos.service.js';
 import { WhatsappAuthGuard } from './guards/whatsapp-auth.guard.js';
 import { DepositosWhatsappModule } from '../web-publica/depositos-whatsapp.module.js';
+import { TraspasoConsultaModule } from '../web-publica/traspaso-consulta.module.js';
 
 import {
     Clientes,
@@ -24,6 +25,7 @@ import {
     imports: [
         ConfigModule,
         DepositosWhatsappModule,
+        TraspasoConsultaModule,
         TypeOrmModule.forFeature([
             Clientes,
             VentasEntity,
