@@ -139,19 +139,19 @@ export class WhatsappService {
                 }
                 if (!/^\d{13,14}$/.test(texto.replace(/[ -]/g, ''))) return IDENTIDAD_DEPOSITO;
                 {
-                    const cliente = await this.saldos.clienteVerificado(manager, texto, remitente);
+                    const cliente = await this.saldos.clienteParaComprobante(manager, texto);
                     if (!cliente) {
                         sesion.intentos++;
                         if (sesion.intentos >= 3) {
                             sesion.paso = 'AGENTE';
-                            return SIN_COINCIDENCIA + '\n\n' + MENU_AGENTE;
+                            return 'No pudimos generar el enlace de comprobante.' + '\n\n' + MENU_AGENTE;
                         }
-                        return SIN_COINCIDENCIA + '\n\n' + IDENTIDAD_DEPOSITO;
+                        return 'Revisa el documento e inténtalo de nuevo.' + '\n\n' + IDENTIDAD_DEPOSITO;
                     }
                     const enlace = await this.depositos.crearEnlace(manager, cliente);
                     sesion.paso = 'FIN_TRAMITE';
                     sesion.intentos = 0;
-                    return `El sistema generó este enlace para que envíes tu comprobante. Tienes *20 minutos* para usarlo.\n\n${enlace}` + CERRAR_TRAMITE;
+                    return `Usa este enlace en los próximos *20 minutos* para enviar tu comprobante. Cobros revisará el depósito antes de aplicarlo.\n\n${enlace}` + CERRAR_TRAMITE;
                 }
             case 'PRECIO_CIUDAD': {
                 if (texto === '0') {

@@ -8,9 +8,9 @@ const dinero = new Intl.NumberFormat('es-HN', { style: 'currency', currency: 'HN
 
 @Injectable()
 export class WhatsappSaldosService {
-    async clienteVerificado(manager: EntityManager, entrada: string, remitente: string): Promise<string | null> {
+    private async buscarDocumento(manager: EntityManager, entrada: string) {
         const documento = entrada.replace(/[ -]/g, '');
-        if (!/^\d{13,14}$/.test(documento)) return null;
+        if (!/^\d{13,14}$/.test(documento)) return [];
 
         const conGuiones = [documento.slice(0, 4), documento.slice(4, 8), documento.slice(8)].join('-');
         const buscar = (campo: 'identidad' | 'rtn') => manager.query<Array<{
@@ -23,6 +23,17 @@ export class WhatsappSaldosService {
         `, [documento, conGuiones]);
         let filas = await buscar('identidad');
         if (!filas.length && documento.length === 14) filas = await buscar('rtn');
+        return filas;
+    }
+
+    async clienteParaComprobante(manager: EntityManager, documento: string) {
+        const filas = await this.buscarDocumento(manager, documento);
+        const clientes = new Set(filas.map(fila => String(fila.cliente_id)));
+        return clientes.size === 1 ? [...clientes][0] : null;
+    }
+
+    async clienteVerificado(manager: EntityManager, entrada: string, remitente: string): Promise<string | null> {
+        const filas = await this.buscarDocumento(manager, entrada);
         const clientes = new Set(filas.filter(fila => {
             const tel = fila.tel?.trim() ?? '';
             const digitos = tel.replace(/\D/g, '');

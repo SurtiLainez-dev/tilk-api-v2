@@ -30,11 +30,10 @@ export class DepositosWhatsappService {
 
     private async enlace(manager: EntityManager, hash: Buffer, bloquear = false) {
         const [fila] = await manager.query<Array<{
-            cliente_id: string; deposito_id: string | null; cliente: string;
+            cliente_id: string; deposito_id: string | null;
         }>>(`
-            SELECT CAST(e.cliente_id AS CHAR) AS cliente_id, CAST(e.deposito_id AS CHAR) AS deposito_id,
-                   TRIM(CONCAT_WS(' ', c.nombres, c.apellidos)) AS cliente
-            FROM depositos_whatsapp_enlaces e JOIN clientes c ON c.id = e.cliente_id
+            SELECT CAST(e.cliente_id AS CHAR) AS cliente_id, CAST(e.deposito_id AS CHAR) AS deposito_id
+            FROM depositos_whatsapp_enlaces e
             WHERE e.token_hash = ? AND e.expira_at > UTC_TIMESTAMP()
             ${bloquear ? 'FOR UPDATE' : ''}
         `, [hash]);
@@ -44,8 +43,8 @@ export class DepositosWhatsappService {
     }
 
     async consultar(token?: string) {
-        const { cliente } = await this.enlace(this.db.manager, this.hash(token));
-        return { cliente };
+        await this.enlace(this.db.manager, this.hash(token));
+        return { cliente: 'Pendiente de verificación por Cobros' };
     }
 
     async registrar(token: string | undefined, body: Record<string, unknown>, comprobante?: Express.Multer.File) {
