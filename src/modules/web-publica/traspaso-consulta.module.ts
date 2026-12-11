@@ -10,6 +10,7 @@ class TraspasoConsultaController {
     @Post('acceso')
     @Header('Cache-Control', 'no-store')
     acceso(@Body() body: Record<string, unknown>) {
+        if (body?.chasis !== undefined) return this.consulta.porChasis(body.documento, body.chasis);
         return this.consulta.porRecibo(body?.documento, body?.recibo);
     }
 

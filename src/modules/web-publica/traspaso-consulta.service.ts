@@ -77,6 +77,31 @@ export class TraspasoConsultaService {
         return { acceso: this.emitir(cliente.id), motos: await this.listar(this.db.manager, cliente.id) };
     }
 
+    async porChasis(documento: unknown, entrada: unknown) {
+        const doc = typeof documento === 'string' ? documento.replace(/[ -]/g, '') : '';
+        const chasis = typeof entrada === 'string' ? entrada.replace(/[ -]/g, '').toUpperCase() : '';
+        if (!/^\d{13,14}$/.test(doc) || !/^[A-Z0-9]{6,40}$/.test(chasis)) {
+            throw new ForbiddenException('Revisa la identidad o RTN y el número de chasis.');
+        }
+        const filas = await this.db.query<Array<{ cliente: string; serie: string }>>(`
+            SELECT DISTINCT CAST(c.id AS CHAR) cliente, ra.serie_sistema serie
+            FROM proceso_traspasos p
+            JOIN ventas v ON v.id = p.venta_id JOIN clientes c ON c.id = v.cliente_id
+            JOIN motocicletas m ON m.id = p.motocicleta_id
+            JOIN remision_articulos ra ON ra.id = m.remision_articulo_id
+            WHERE (REPLACE(REPLACE(c.identidad, '-', ''), ' ', '') = ?
+                   OR (? = 14 AND REPLACE(REPLACE(c.rtn, '-', ''), ' ', '') = ?))
+              AND UPPER(REPLACE(REPLACE(m.chasis, '-', ''), ' ', '')) = ?
+              AND ra.serie_sistema IS NOT NULL AND ra.serie_sistema <> ''
+            LIMIT 2
+        `, [doc, doc.length, doc, chasis]);
+        if (filas.length > 1) throw new ForbiddenException('El chasis coincide con más de una motocicleta. Usa el código QR del recibo para elegir la correcta.');
+        const fila = filas[0];
+        const enlace = fila && await this.enlace(this.db.manager, fila.cliente, fila.serie);
+        if (!enlace) throw new NotFoundException('No encontramos un traspaso con ese documento y chasis.');
+        return { enlace };
+    }
+
     listar(manager: EntityManager, cliente: string) {
         return manager.query<Moto[]>(`SELECT CAST(op.id AS CHAR) id, op.serie, op.modelo, op.color, op.chasis
             FROM (${motos}) op ORDER BY op.id LIMIT 200`, [cliente, cliente, cliente]);
