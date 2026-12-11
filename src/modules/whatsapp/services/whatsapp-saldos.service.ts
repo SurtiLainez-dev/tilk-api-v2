@@ -4,6 +4,7 @@ import { fechaHonduras } from '../../../common/helpers/fecha.helper.js';
 
 const CUENTAS_POR_PAGINA = 40;
 const CUENTAS_PENDIENTES = 'cliente_id = ? AND estado IN (1, 2) AND saldo_actual > 0';
+const dinero = new Intl.NumberFormat('es-HN', { style: 'currency', currency: 'HNL' });
 
 @Injectable()
 export class WhatsappSaldosService {
@@ -37,8 +38,8 @@ export class WhatsappSaldosService {
     }
 
     async listarPendientes(manager: EntityManager, clienteId: string, pagina: number) {
-        const filas = await manager.query<Array<{ cod: string; fecha: string | null }>>(`
-            SELECT cod, DATE_FORMAT(created_at, '%d/%m/%Y') AS fecha
+        const filas = await manager.query<Array<{ cod: string; fecha: string | null; saldo_actual: number }>>(`
+            SELECT cod, DATE_FORMAT(created_at, '%d/%m/%Y') AS fecha, saldo_actual
             FROM ventas
             WHERE ${CUENTAS_PENDIENTES}
             ORDER BY created_at DESC, id DESC
@@ -47,9 +48,10 @@ export class WhatsappSaldosService {
         if (!filas.length) return null;
 
         const cuentas = filas.slice(0, CUENTAS_POR_PAGINA)
-            .map(({ cod, fecha }) => `• *${cod}* — ${fecha ?? 'Fecha no disponible'}`);
+            .map(({ cod, fecha, saldo_actual }) =>
+                `• *${cod}* — ${dinero.format(Number(saldo_actual))}${fecha ? ` · ${fecha}` : ''}`);
         return [
-            '*Cuentas pendientes — número y fecha de creación*',
+            '*Cuentas pendientes — número y saldo actual*',
             ...cuentas,
             '',
             'Escribe el número completo de la cuenta que deseas consultar.',
@@ -87,7 +89,6 @@ export class WhatsappSaldosService {
             ORDER BY fecha_pago ASC, id ASC LIMIT 1
         `, [venta.id]);
 
-        const dinero = new Intl.NumberFormat('es-HN', { style: 'currency', currency: 'HNL' });
         const enMora = Number(mora.cuotas) > 0;
         const dias = Number(mora.dias);
         const mensaje = [
