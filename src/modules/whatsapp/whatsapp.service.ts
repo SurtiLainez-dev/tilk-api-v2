@@ -30,9 +30,7 @@ const LIMITE_PROMESA = 'Ya programaste dos promesas de pago por WhatsApp este me
 const CERRAR_TRAMITE = '\n\n*1* Volver al menú principal\n*0* Salir';
 const AVISO_DEPOSITO = 'Si pagaste por banca en línea o mediante un Agente Atlántida directamente a tu cuenta de SURTIDORA LAINEZ, el pago se aplica automáticamente. Puedes revisar tus saldos desde el menú principal.\n\nSi necesitas enviar un comprobante para revisión, responde *2* para continuar.' + CERRAR_TRAMITE;
 const IDENTIDAD_DEPOSITO = 'Escribe los 13 dígitos de tu identidad hondureña, sin guiones ni espacios.' + CERRAR_TRAMITE;
-const CIUDADES = ['Trujillo', 'Tocoa', 'Bonito Oriental', 'Sabá', 'San Esteban', 'Catacamas', 'Juticalpa'];
-const ELEGIR_CIUDAD = '¿Desde qué ciudad nos escribes? Responde con el número o nombre de tu ciudad.\n\n'
-    + CIUDADES.map((ciudad, i) => `*${i + 1}* ${ciudad}`).join('\n') + '\n\n*0* Volver al menú principal';
+const SOLO_TEXTO = 'En este paso solo podemos recibir mensajes de texto. Escribe tu respuesta para continuar.';
 
 function objeto(value: unknown): Record<string, unknown> {
     return value && typeof value === 'object' ? value as Record<string, unknown> : {};
@@ -51,8 +49,7 @@ export class WhatsappService {
     async procesarWebhook(payload: Record<string, unknown>) {
         const recibido = { success: true, received: true, event: payload.event ?? null };
         if (payload.event !== 'message_created' || payload.private !== false
-            || (payload.message_type !== 'incoming' && payload.message_type !== 0)
-            || typeof payload.content !== 'string') return recibido;
+            || (payload.message_type !== 'incoming' && payload.message_type !== 0)) return recibido;
 
         const cuenta = String(objeto(payload.account).id ?? '');
         const conversacion = objeto(payload.conversation);
@@ -71,13 +68,13 @@ export class WhatsappService {
             || !Number.isSafeInteger(conversacionId) || conversacionId < 1
             || !/^[1-9]\d{6,14}$/.test(remitente)) return recibido;
 
-        const texto = payload.content.trim();
-        if (!texto || texto.length > 100) return recibido;
+        const contenido = typeof payload.content === 'string' ? payload.content.trim() : '';
+        const esAdjunto = Array.isArray(payload.attachments) && payload.attachments.length > 0;
+        const soloTexto = !contenido || esAdjunto;
+        const texto = !soloTexto && contenido.length <= 100 ? contenido : '';
         const clave = createHash('sha256').update(`${cuenta}:${bandeja}:${remitente}`).digest('hex');
         const resolver = await this.db.transaction(async manager => {
-            if (/^[1-4]$/.test(texto)) {
-                await manager.query('INSERT IGNORE INTO consultas_saldo_whatsapp (remitente_hash) VALUES (?)', [clave]);
-            }
+            await manager.query('INSERT IGNORE INTO consultas_saldo_whatsapp (remitente_hash) VALUES (?)', [clave]);
             const [sesion] = await manager.query<Sesion[]>(`
                 SELECT conversacion_id, ultimo_mensaje_id, cliente_id, venta_id, intentos, paso,
                        TIMESTAMPDIFF(MINUTE, actualizado_en, CURRENT_TIMESTAMP) AS minutos
@@ -90,18 +87,18 @@ export class WhatsappService {
                     && conversacion.status !== 'resolved';
             }
 
-            if (sesion.paso !== 'FINALIZADO' && Number(sesion.minutos) >= 30) {
+            if (sesion.paso === 'DERIVADO' && Number(sesion.conversacion_id) === conversacionId) {
+                return false;
+            }
+            if (sesion.paso !== 'FINALIZADO' && (Number(sesion.minutos) >= 30 || Number(sesion.conversacion_id) !== conversacionId)) {
                 Object.assign(sesion, { paso: 'INICIO', intentos: 0, cliente_id: null, venta_id: null });
-            } else if (sesion.paso !== 'FINALIZADO' && Number(sesion.conversacion_id) !== conversacionId) {
-                sesion.cliente_id = null;
-                sesion.venta_id = null;
-                if (sesion.paso !== 'AGENTE' && sesion.paso !== 'DERIVADO') sesion.paso = 'INICIO';
             }
 
             const respuesta = await this.responder(manager, sesion, texto, remitente, conversacionId);
-            if (!respuesta) return false;
-            const enviado = await this.chatwoot.enviarMensaje(conversacionId, respuesta);
-            if (!enviado.id || enviado.status === 'failed') throw new Error('Chatwoot rechazó la respuesta del menú.');
+            if (respuesta) {
+                const enviado = await this.chatwoot.enviarMensaje(conversacionId, soloTexto ? SOLO_TEXTO + '\n\n' + respuesta : respuesta);
+                if (!enviado.id || enviado.status === 'failed') throw new Error('Chatwoot rechazó la respuesta del menú.');
+            }
             await manager.query(`
                 UPDATE consultas_saldo_whatsapp
                 SET paso = ?, cliente_id = ?, venta_id = ?, intentos = ?, ultimo_mensaje_id = ?, conversacion_id = ?
@@ -158,14 +155,13 @@ export class WhatsappService {
                     sesion.paso = 'INICIO';
                     return MENU_PRINCIPAL;
                 }
-                const normalizar = (nombre: string) => nombre.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-                const ciudad = /^[1-7]$/.test(texto)
-                    ? CIUDADES[Number(texto) - 1]
-                    : CIUDADES.find(nombre => normalizar(nombre) === normalizar(texto));
-                if (!ciudad) return ELEGIR_CIUDAD;
-                await this.chatwoot.derivarConsultaPrecio(conversacion, ciudad);
+                if (!texto) {
+                    sesion.paso = 'INICIO';
+                    return MENU_PRINCIPAL;
+                }
+                await this.chatwoot.derivarConsultaPrecio(conversacion);
                 sesion.paso = 'DERIVADO';
-                return 'Gracias. En un momento un agente será asignado a esta conversación para atender tu consulta de precio.';
+                return null;
             }
             case 'MENU_GARANTIAS':
             case 'CREAR_GARANTIA':
@@ -230,10 +226,11 @@ export class WhatsappService {
                     return AVISO_DEPOSITO;
                 }
                 if (texto === '3') {
-                    sesion.paso = 'PRECIO_CIUDAD';
-                    return ELEGIR_CIUDAD;
+                    await this.chatwoot.derivarConsultaPrecio(conversacion);
+                    sesion.paso = 'DERIVADO';
+                    return null;
                 }
-                if (texto !== '4') return null;
+                if (texto !== '4') return MENU_PRINCIPAL;
                 sesion.paso = 'IDENTIDAD';
                 return PEDIR_IDENTIDAD;
         }
@@ -266,6 +263,10 @@ export class WhatsappService {
         }
 
         if (sesion.paso === 'CUENTA' && sesion.cliente_id) {
+            if (!texto || !/^(?:lista [1-9]\d{0,5}|[a-z0-9][a-z0-9-]{0,39})$/i.test(texto)) {
+                return await this.saldos.listarPendientes(manager, sesion.cliente_id, 1)
+                    ?? 'Escribe el número de tu cuenta o responde *0* para cancelar.';
+            }
             const pagina = /^lista ([1-9]\d{0,5})$/i.exec(texto);
             if (pagina) {
                 const cuentas = await this.saldos.listarPendientes(manager, sesion.cliente_id, Number(pagina[1]));

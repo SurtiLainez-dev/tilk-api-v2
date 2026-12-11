@@ -160,19 +160,16 @@ export class ChatwootService {
         return { cuenta, conversacion: conversacion.id, mensaje: mensaje.id };
     }
 
-    async derivarConsultaPrecio(conversacion: number, ciudad: string) {
-        const ruta = `/api/v1/accounts/${this.obtenerAccountId()}/conversations/${conversacion}`;
-        const equipo = Number(this.configService.get<string>('CHATWOOT_PRECIOS_TEAM_ID'));
-        if (Number.isSafeInteger(equipo) && equipo > 0) {
-            await this.request(ruta + '/assignments', 'POST', { team_id: equipo });
+    async derivarConsultaPrecio(conversacion: number) {
+        const base = `/api/v1/accounts/${this.obtenerAccountId()}`;
+        const agentes = await this.request<Array<{ id: number; email?: string }>>(`${base}/agents`);
+        const agente = agentes.find(item => item.email?.toLowerCase() === 'caja.morazan@tilk.cloud');
+        if (!agente || !Number.isSafeInteger(agente.id) || agente.id < 1) {
+            throw new ServiceUnavailableException('El agente de consultas de precio no está disponible en Chatwoot.');
         }
+        const ruta = `${base}/conversations/${conversacion}`;
         await this.request(ruta + '/toggle_status', 'POST', { status: 'open' });
-        await this.request(ruta + '/messages', 'POST', {
-            content: `Consulta de precio de un artículo. Ciudad indicada: ${ciudad}.`,
-            private: true,
-            message_type: 'outgoing',
-            content_type: 'text',
-        });
+        await this.request(ruta + '/assignments', 'POST', { assignee_id: agente.id });
     }
 
     async derivarConsultaSaldo(conversacion: number) {
