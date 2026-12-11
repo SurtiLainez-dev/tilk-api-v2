@@ -80,15 +80,19 @@ export class PostearCuentaDirectrizService {
         }
     }
 
-    generarCodigo(contadorActual: string | number, contadorInicial: string | number, codigoPostContador: string): string {
+    generarCodigo(contadorActual: string | number, contadorInicial: string | number, codigoPostContador: string, tipo = 1): string {
         const actual = this.convertirContador(contadorActual, 'contador_actual');
         const inicial = this.convertirContador(contadorInicial, 'contador_inicial');
         const contador = actual + inicial;
 
         if (!Number.isSafeInteger(contador)) throw new BadRequestException('El contador generado excede el límite permitido.');
-        if (contador > 9999999) throw new ConflictException('El contador excede los 7 dígitos del código.');
+        // La directriz tipo 2 emite facturas fiscales. Los recibos conservan su formato.
+        const digitos = tipo === 2 ? 8 : 7;
+        if (contador >= 10 ** digitos) {
+            throw new ConflictException(`El contador excede los ${digitos} dígitos del código.`);
+        }
 
-        return `${codigoPostContador}${String(contador).padStart(7, '0')}`;
+        return `${codigoPostContador}${String(contador).padStart(digitos, '0')}`;
     }
 
     async prepararCodigo(manager: EntityManager, sucursalId: string | number, tipo: number = 1): Promise<CodigoDirectriz> {
@@ -103,7 +107,7 @@ export class PostearCuentaDirectrizService {
 
             if (contadorGenerado > final) throw new ConflictException('La directriz alcanzó el contador final permitido.');
 
-            const codigo = this.generarCodigo(actual, inicial, directriz.codigo_post_contador);
+            const codigo = this.generarCodigo(actual, inicial, directriz.codigo_post_contador, tipo);
             this.logger.log(`[DIRECTRIZ] Código preparado=${codigo}, directriz=${directriz.id}`);
 
             return {
