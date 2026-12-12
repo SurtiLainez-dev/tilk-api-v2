@@ -1,7 +1,21 @@
-import { Injectable, Logger, BadRequestException, ConflictException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { Injectable, Logger, BadRequestException, ConflictException, ForbiddenException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import { NotaCreditoClientes, NotaCreditoClienteAplicaciones, NotaCreditoModalidad, NotaCreditoOrigen } from '../../database/entities/index.js';
+import { fechaHonduras } from '../../common/helpers/fecha.helper.js';
+
+type NotaParaRechazo = Pick<NotaCreditoClientes, 'modalidad' | 'origen' | 'tipo' | 'estado' |
+    'venta_id' | 'anticipo_cliente_id' | 'recibo_id' | 'recibo_id_2' | 'cc_id' | 'ct_libro_diario_id' |
+    'monto' | 'saldo_disponible' | 'fecha_anulacion'>;
+
+export function permiteRechazarNota(nota: NotaParaRechazo, aplicacionesActivas: number): boolean {
+    const monto = Math.round(Number(nota.monto) * 100);
+    return nota.modalidad === NotaCreditoModalidad.CUENTA && nota.origen === NotaCreditoOrigen.CONTABILIDAD &&
+        Number(nota.tipo) === 1 && Number(nota.estado) === 1 && Boolean(nota.venta_id) &&
+        !nota.anticipo_cliente_id && !nota.recibo_id && !nota.recibo_id_2 && !nota.cc_id && !nota.ct_libro_diario_id &&
+        !nota.fecha_anulacion && aplicacionesActivas === 0 && monto > 0 &&
+        monto === Math.round(Number(nota.saldo_disponible) * 100);
+}
 
 @Injectable()
 export class NotasCreditoAnulacionService {
@@ -10,6 +24,49 @@ export class NotasCreditoAnulacionService {
     constructor(
         private readonly dataSource: DataSource,
     ) {}
+
+    async rechazar(slug: string, userId: string, motivo: unknown) {
+        const texto = typeof motivo === 'string' ? motivo.trim() : '';
+        if (texto.length < 5 || texto.length > 400) {
+            throw new BadRequestException('El motivo de rechazo debe contener entre 5 y 400 caracteres.');
+        }
+        const codigo = await this.dataSource.transaction(async manager => {
+            const [permiso] = await manager.query(`SELECT u.id FROM users u
+                JOIN inicio_modulo_users mu ON mu.user_id=u.id AND mu.active=1
+                JOIN inicio_modulos m ON m.id=mu.inicio_modulo_id AND m.disable=0
+                WHERE u.id=? AND u.estado=1 AND u.cliente_id IS NULL
+                AND TRIM(BOTH '/' FROM m.params)='apps/contabilidad' LIMIT 1`, [userId]);
+            if (!permiso) throw new ForbiddenException('El rechazo requiere acceso a Contabilidad.');
+
+            const notas = manager.getRepository(NotaCreditoClientes);
+            const nota = await notas.findOne({ where: { slug }, lock: { mode: 'pessimistic_write' } });
+            if (!nota) throw new NotFoundException('La nota de crédito solicitada no existe.');
+            if (!nota.created_at || fechaHonduras(new Date(nota.created_at)).fecha_hora_mysql <= '2026-11-01 00:00:00') {
+                throw new UnprocessableEntityException('Esta nota pertenece a un período cerrado para rechazo.');
+            }
+            const aplicaciones = await manager.getRepository(NotaCreditoClienteAplicaciones).count({
+                where: { nota_credito_cliente_id: nota.id, estado: 1 },
+            });
+            if (!permiteRechazarNota(nota, aplicaciones)) {
+                throw new ConflictException('Solo se pueden rechazar notas asignadas a una cuenta cuyo saldo sigue íntegro y sin movimientos financieros.');
+            }
+
+            const ahora = new Date();
+            nota.estado = 2;
+            nota.saldo_anterior = Number(nota.saldo_disponible);
+            nota.saldo_disponible = '0.00';
+            nota.saldo_nuevo = 0;
+            nota.fecha_liquidacion = ahora;
+            nota.fecha_anulacion = ahora;
+            nota.user_anulacion_id = userId;
+            nota.motivo_anulacion = texto;
+            nota.updated_at = ahora;
+            await notas.save(nota);
+            return nota.codigo;
+        });
+        this.logger.log(`Nota de crédito rechazada y liquidada: ${codigo}. Usuario: ${userId}`);
+        return { success: true, message: 'Nota rechazada y liquidada. El motivo quedó registrado.' };
+    }
 
     // ==========================================
     // ANULAR NOTA DE CRÉDITO

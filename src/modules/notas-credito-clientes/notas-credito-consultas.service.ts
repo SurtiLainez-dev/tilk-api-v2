@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import { NotaCreditoClientes } from '../../database/entities/index.js';
 import { SpacesService } from '../spaces/spaces.service.js';
 import { fechaHonduras } from '../../common/helpers/fecha.helper.js';
+import { permiteRechazarNota } from './notas-credito-anulacion.service.js';
 
 @Injectable()
 export class NotasCreditoConsultasService {
@@ -255,12 +256,19 @@ export class NotasCreditoConsultasService {
                 recibo: nota.recibo_codigo ? {
                     codigo: nota.recibo_codigo,
                 } : null,
-                anulacion: nota.fecha_anulacion ? {
+                anulacion: nota.fecha_anulacion && Number(nota.estado) === 3 ? {
                     fecha: nota.fecha_anulacion,
                     motivo: nota.motivo_anulacion,
                     usuario: nota.usuario_anulacion,
                     nombre: nota.usuario_anulacion_nombre || nota.usuario_anulacion,
                 } : null,
+                rechazo: nota.fecha_anulacion && Number(nota.estado) === 2 ? {
+                    fecha: nota.fecha_anulacion,
+                    motivo: nota.motivo_anulacion,
+                    usuario: nota.usuario_anulacion,
+                    nombre: nota.usuario_anulacion_nombre || nota.usuario_anulacion,
+                } : null,
+                permite_rechazar: permiteRechazarNota(nota, aplicacionesActivas.length),
                 aplicaciones,
                 total_aplicaciones: aplicaciones.length,
                 permite_anular: elegibleAnulacion,

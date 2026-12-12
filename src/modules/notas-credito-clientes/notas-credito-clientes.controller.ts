@@ -73,6 +73,11 @@ export class NotasCreditoClientesController {
         return await this.anulacionService.anular(slug, userId, body.motivo);
     }
 
+    @Patch('contabilidad/notas-creditos/clientes/:slug/rechazar')
+    rechazar(@Req() request: Request, @Param('slug') slug: string, @Body() body: Record<string, unknown>) {
+        return this.anulacionService.rechazar(slug, this.obtenerUsuarioAutenticado(request), body?.motivo);
+    }
+
     // ==========================================
     // REGISTRAR NOTA DE CRÉDITO
     // ==========================================
