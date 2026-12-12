@@ -1,3 +1,4 @@
+import { TkModule } from './modules/tk/tk.module.js';
 import { CobrosModule } from './modules/cobros/cobros.module.js';
 import { WebPublicaModule } from './modules/web-publica/web-publica.module.js';
 import { PoliticasGarantiaModule } from './modules/politicas-garantia/politicas-garantia.module.js';
@@ -69,6 +70,7 @@ import { TraspasosModule } from './modules/traspasos/traspasos.module.js';
     ContabilidadModule,
     DireccionesModule,
     TraspasosModule,
+    TkModule,
   ],
 
   controllers: [
