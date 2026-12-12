@@ -5,6 +5,8 @@ import { DataSource, getMetadataArgsStorage } from 'typeorm';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+import { mysqlHonduras, ZONA_MYSQL_HONDURAS } from './mysql-honduras.js';
+
 import * as Entities from './entities/index.js';
 
 const entityTargets = new Set(
@@ -28,7 +30,8 @@ export default new DataSource({
     database: process.env.DB_DATABASE,
 
     charset: 'utf8mb4',
-    timezone: '-06:00',
+    timezone: ZONA_MYSQL_HONDURAS,
+    driver: mysqlHonduras,
 
     supportBigNumbers: true,
     bigNumberStrings: true,

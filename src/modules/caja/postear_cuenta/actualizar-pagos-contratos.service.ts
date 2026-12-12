@@ -1,6 +1,7 @@
 
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
+import { fechaHonduras } from '../../../common/helpers/fecha.helper.js';
 import { PagosContratos } from '../../../database/entities/index.js';
 
 export type TipoAbonoContrato = 'MORA' | 'CAPITAL';
@@ -29,7 +30,7 @@ export class ActualizarPagosContratosService {
 
         if (new Date(vencimiento).toISOString().substring(0, 10) !== fecha) throw new BadRequestException('La fecha de pago no es válida.');
 
-        const hoy = Date.UTC(fechaActual.getFullYear(), fechaActual.getMonth(), fechaActual.getDate());
+        const hoy = Date.parse(fechaHonduras(fechaActual).fecha + 'T00:00:00Z');
         const dias = Math.floor((hoy - vencimiento) / 86400000) - gracia;
 
         return Math.max(0, dias);

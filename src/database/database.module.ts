@@ -6,6 +6,8 @@ import { DataSource, getMetadataArgsStorage } from 'typeorm';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+import { mysqlHonduras, ZONA_MYSQL_HONDURAS } from './mysql-honduras.js';
+
 import * as Entities from './entities/index.js';
 
 // Identificar únicamente las clases decoradas con @Entity()
@@ -38,7 +40,8 @@ const registeredEntities = Object.values(Entities).filter(
                     database: config.getOrThrow<string>('DB_DATABASE'),
 
                     charset: 'utf8mb4',
-                    timezone: '-06:00',
+                    timezone: ZONA_MYSQL_HONDURAS,
+                    driver: mysqlHonduras,
 
                     ssl: useSsl
                         ? {
