@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, Module, Param, Post, Req } from '@nestjs/common';
 import type { AuthenticatedRequest } from '../../auth/guards/passport-auth.guard.js';
 import { CalendarioPagosService } from './calendario-pagos.service.js';
 
@@ -18,3 +18,6 @@ export class CalendarioPagosController {
         return this.servicio.ajustar(req.user.id, slug, pago, body);
     }
 }
+
+@Module({ controllers: [CalendarioPagosController], providers: [CalendarioPagosService] })
+export class CalendarioPagosModule {}
