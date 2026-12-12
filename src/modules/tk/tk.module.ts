@@ -82,6 +82,11 @@ class TkController {
         return this.recordatorios.crear(req.user.id, body);
     }
 
+    @Put('task/:uuid/recurrence')
+    programarTarea(@Req() req: AuthenticatedRequest, @Param('uuid') uuid: string, @Body() body: Record<string, unknown>) {
+        return this.recordatorios.programarTarea(req.user.id, uuid, body);
+    }
+
     @Get('tickets')
     @Header('Cache-Control', 'no-store')
     bandeja(@Req() req: AuthenticatedRequest) {
