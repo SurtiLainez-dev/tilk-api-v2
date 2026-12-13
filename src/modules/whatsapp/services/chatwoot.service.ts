@@ -162,11 +162,19 @@ export class ChatwootService {
     }
 
     async asignarAgenteColeccion(conversacion: number) {
+        await this.asignarAgentePorCorreo(conversacion, 'caja.morazan@tilk.cloud');
+    }
+
+    async asignarAgenteBonitoOriental(conversacion: number) {
+        await this.asignarAgentePorCorreo(conversacion, 'gerencia.carbonales@tilk.cloud');
+    }
+
+    private async asignarAgentePorCorreo(conversacion: number, correo: string) {
         const base = `/api/v1/accounts/${this.obtenerAccountId()}`;
         const agentes = await this.request<Array<{ id: number; email?: string }>>(`${base}/agents`);
-        const agente = agentes.find(item => item.email?.toLowerCase() === 'caja.morazan@tilk.cloud');
+        const agente = agentes.find(item => item.email?.toLowerCase() === correo);
         if (!agente || !Number.isSafeInteger(agente.id) || agente.id < 1) {
-            throw new ServiceUnavailableException('El agente de Colección no está disponible en Chatwoot.');
+            throw new ServiceUnavailableException('El agente solicitado no está disponible en Chatwoot.');
         }
         const ruta = `${base}/conversations/${conversacion}`;
         await this.request(ruta + '/toggle_status', 'POST', { status: 'open' });
