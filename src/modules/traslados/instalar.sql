@@ -8,6 +8,7 @@ CREATE TABLE traslados_internos (
  conductor BIGINT UNSIGNED NULL,
  recibe BIGINT UNSIGNED NULL,
  fecha DATE NULL,
+ motivo VARCHAR(500) NULL,
  retorno_de BIGINT UNSIGNED NULL,
  creado DATETIME NOT NULL,
  actualizado DATETIME NOT NULL,

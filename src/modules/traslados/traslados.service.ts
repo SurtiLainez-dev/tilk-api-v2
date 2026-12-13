@@ -24,6 +24,7 @@ import {
 import { clave, exigir, comprobarSerie, columna, mover } from './inventario.js';
 import {
   autorizar,
+  texto,
   avanzar,
   columnaTablero,
   retorno,
@@ -109,6 +110,31 @@ export class TrasladosService {
       ),
     };
   }
+  async inventario(autor: string, origen: string) {
+    await this.acceso(autor, 'logistica_admin');
+    const id = clave(origen);
+    const [stock, unidades] = await Promise.all([
+      this.db.query(
+        `SELECT a.id articulo,a.codigo_sistema codigo,a.nombre_articulo nombre,a.is_motocicleta moto,
+        s.stock_actual,s.stock_consignado,s.stock_reingreso
+        FROM stock_articulos s JOIN articulos a ON a.id=s.articulo_id
+        WHERE s.sucursal_id=? AND (s.stock_actual>0 OR s.stock_consignado>0 OR s.stock_reingreso>0)
+        ORDER BY a.nombre_articulo,a.id`,
+        [id],
+      ),
+      this.db.query(
+        `SELECT r.articulo_id articulo,r.id remision,r.estado_articulo_id estado,r.serie_sistema,r.serie_fabricante,
+        m.id motocicleta,m.motor,m.chasis,m.placa,m.color,m.anio,m.cilindraje
+        FROM remision_articulos r LEFT JOIN motocicletas m ON m.id=(
+          SELECT MIN(mo.id) FROM motocicletas mo WHERE mo.remision_articulo_id=r.id)
+        WHERE r.sucursal_id=? AND r.estado_articulo_id IN (1,2,3)
+        AND NOT EXISTS (SELECT 1 FROM traslado_lineas l WHERE l.en_transito=r.id)
+        ORDER BY r.id`,
+        [id],
+      ),
+    ]);
+    return { stock, unidades };
+  }
   async buscar(autor: string, origen: string, buscar: string) {
     await this.acceso(autor, 'logistica_admin');
     exigir(
@@ -167,11 +193,13 @@ export class TrasladosService {
         origen,
         destino,
         creador: autor,
+        motivo: texto(d.motivo),
         fase: 'espera',
         creado: new Date(),
       });
       await this.guardar(m, t, autor, 'crear');
       const totales = new Map<string, number>(),
+        sinSerie = new Map<string, number>(),
         series = new Set<string>();
       for (const x of items) {
         const articulo = clave(x?.articulo),
@@ -180,7 +208,7 @@ export class TrasladosService {
           remision = x.remision ? clave(x.remision) : null;
         const campo = columna(estado);
         const [s] = await m.query(
-          'SELECT * FROM stock_articulos WHERE articulo_id=? AND sucursal_id=?',
+          'SELECT s.*,a.is_motocicleta FROM stock_articulos s JOIN articulos a ON a.id=s.articulo_id WHERE s.articulo_id=? AND s.sucursal_id=? FOR UPDATE',
           [articulo, origen],
         );
         const k = articulo + '-' + estado,
@@ -198,12 +226,29 @@ export class TrasladosService {
           exigir(!series.has(remision), 'Serie repetida');
           series.add(remision);
           await comprobarSerie(m, l, origen);
+          if (Number(s.is_motocicleta)) {
+            const [moto] = await m.query(
+              'SELECT id FROM motocicletas WHERE remision_articulo_id=? LIMIT 1',
+              [remision],
+            );
+            exigir(moto, 'Selecciona una motocicleta disponible');
+          }
         } else {
+          exigir(
+            !Number(s.is_motocicleta) && estado !== 3,
+            'Selecciona una unidad para motos y reingresos',
+          );
           const [r] = await m.query(
-            'SELECT id FROM remision_articulos WHERE sucursal_id=? AND articulo_id=? AND estado_articulo_id=? LIMIT 1',
+            `SELECT COUNT(*) n FROM remision_articulos r WHERE sucursal_id=? AND articulo_id=? AND estado_articulo_id=?
+            AND NOT EXISTS (SELECT 1 FROM traslado_lineas l WHERE l.en_transito=r.id)`,
             [origen, articulo, estado],
           );
-          exigir(!r, 'Selecciona una serie para este artículo y estado');
+          const libres = (sinSerie.get(k) || 0) + cantidad;
+          exigir(
+            libres <= Number(s[campo]) - Number(r.n),
+            'Cantidad sin serie superior a la disponible',
+          );
+          sinSerie.set(k, libres);
         }
         await m.insert(Linea, l);
       }
@@ -330,13 +375,11 @@ export class TrasladosService {
                 ? 'image/jpeg'
                 : b.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
                   ? 'image/png'
-                  : b.toString('ascii',0,4)==='RIFF' && b.toString('ascii', 8, 12) === 'WEBP'
+                  : b.toString('ascii', 0, 4) === 'RIFF' &&
+                      b.toString('ascii', 8, 12) === 'WEBP'
                     ? 'image/webp'
                     : '';
-            exigir(
-              mime,
-              'Selecciona una foto JPG, PNG o WebP',
-            );
+            exigir(mime, 'Selecciona una foto JPG, PNG o WebP');
             const ruta = 'traslados/' + id + '/' + randomUUID();
             await this.spaces.getCliente().send(
               new PutObjectCommand({
