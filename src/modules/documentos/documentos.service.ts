@@ -67,6 +67,44 @@ export class DocumentosService {
         return n;
     }
 
+    private detalleFiscalFactura<T extends {
+        articulo_id: string | number;
+        remision_articulo_id: string | number | null;
+        cantidad: string | number;
+        precio: string | number;
+        total: string | number;
+    }>(cuerpo: unknown, detalles: T[]): T[] {
+        let lineas = cuerpo;
+        if (typeof cuerpo === 'string') {
+            try {
+                lineas = JSON.parse(cuerpo);
+            } catch {
+                return detalles;
+            }
+        }
+
+        // Las facturas anteriores pueden tener otro formato de cuerpo.
+        if (!Array.isArray(lineas) || lineas.length !== detalles.length) return detalles;
+
+        const pendientes = [...detalles];
+        const resultado: T[] = [];
+        for (const linea of lineas) {
+            if (!linea || typeof linea !== 'object' || linea.articulo_id == null || !('remision_articulo_id' in linea)
+                || linea.precio == null || linea.total == null) return detalles;
+
+            const indice = pendientes.findIndex(detalle =>
+                String(detalle.articulo_id) === String(linea.articulo_id)
+                && String(detalle.remision_articulo_id ?? '') === String(linea.remision_articulo_id ?? '')
+                && Number(detalle.cantidad) === Number(linea.cantidad),
+            );
+            if (indice === -1) return detalles;
+
+            const [detalle] = pendientes.splice(indice, 1);
+            resultado.push({ ...detalle, precio: linea.precio, total: linea.total });
+        }
+        return resultado;
+    }
+
     private redondear(valor: number): number {
         return Math.round((valor + Number.EPSILON) * 100) / 100;
     }
@@ -762,7 +800,17 @@ export class DocumentosService {
 
             paso = 'CONSULTAR_ARTICULOS';
 
-            const detalles = await this.dataSource.query(
+            const detalles = await this.dataSource.query<Array<{
+                articulo_id: string | number;
+                remision_articulo_id: string | number | null;
+                cantidad: string | number;
+                precio: string | number;
+                total: string | number;
+                nombre_articulo: string;
+                modelo: string | null;
+                serie_fabricante: string | null;
+                serie_sistema: string | null;
+            }>>(
                 `
                     SELECT
                         fc.id,
@@ -856,7 +904,9 @@ export class DocumentosService {
 
             const articulos: DatosFacturaPdf['articulos'] = [];
 
-            for (const detalle of detalles) {
+            const detalleFiscal = this.detalleFiscalFactura(factura.cuerpo, detalles);
+
+            for (const detalle of detalleFiscal) {
                 const cantidad = Number(detalle.cantidad);
                 const precio = Number(detalle.precio);
                 const total = Number(detalle.total);
