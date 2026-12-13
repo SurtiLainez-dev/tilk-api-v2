@@ -181,6 +181,10 @@ export class InventarioVentasService {
             );
         }
 
+        const transito = await manager.query(
+            'SELECT id FROM traslado_lineas WHERE en_transito = ? FOR UPDATE', [remisionId],
+        );
+        if (transito.length) throw new ConflictException('La serie está en tránsito entre sucursales.');
         return remision;
     }
 

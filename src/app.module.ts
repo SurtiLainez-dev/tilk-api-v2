@@ -1,3 +1,4 @@
+import { TrasladosModule } from './modules/traslados/traslados.module.js';
 import { TkModule } from './modules/tk/tk.module.js';
 import { CobrosModule } from './modules/cobros/cobros.module.js';
 import { WebPublicaModule } from './modules/web-publica/web-publica.module.js';
@@ -72,6 +73,7 @@ import { TraspasosModule } from './modules/traspasos/traspasos.module.js';
     ContabilidadModule,
     DireccionesModule,
     TraspasosModule,
+    TrasladosModule,
     TkModule,
   ],
 
