@@ -24,7 +24,6 @@ import {
 import { clave, exigir, comprobarSerie, columna, mover } from './inventario.js';
 import {
   autorizar,
-  texto,
   avanzar,
   columnaTablero,
   retorno,
@@ -110,6 +109,16 @@ export class TrasladosService {
       ),
     };
   }
+  async catalogos(autor: string) {
+    await this.acceso(autor, 'logistica_admin');
+    const [sucursales, motivos] = await Promise.all([
+      this.db.query('SELECT id,nombre FROM sucursals ORDER BY nombre'),
+      this.db.query(
+        "SELECT id,motivo FROM motivo_traslados WHERE TRIM(motivo) <> '' ORDER BY motivo,id",
+      ),
+    ]);
+    return { sucursales, motivos };
+  }
   async inventario(autor: string, origen: string) {
     await this.acceso(autor, 'logistica_admin');
     const id = clave(origen);
@@ -172,6 +181,11 @@ export class TrasladosService {
   }
   async crear(autor: string, d: Datos) {
     await this.acceso(autor, 'logistica_admin');
+    exigir(
+      d.motivo_traslado_id,
+      'Selecciona un motivo del catálogo de traslados',
+    );
+    const motivoId = clave(d.motivo_traslado_id);
     const origen = clave(d.origen),
       destino = clave(d.destino),
       items = d.lineas;
@@ -189,11 +203,20 @@ export class TrasladosService {
         ).length === 2,
         'Selecciona dos sucursales distintas',
       );
+      const [motivo] = await m.query(
+        "SELECT motivo FROM motivo_traslados WHERE id=? AND TRIM(motivo) <> ''",
+        [motivoId],
+      );
+      exigir(
+        motivo,
+        'El motivo elegido ya no está disponible. Actualiza el catálogo.',
+      );
       const t = m.create(Traslado, {
         origen,
         destino,
         creador: autor,
-        motivo: texto(d.motivo),
+        motivo_traslado_id: motivoId,
+        motivo: motivo.motivo,
         fase: 'espera',
         creado: new Date(),
       });

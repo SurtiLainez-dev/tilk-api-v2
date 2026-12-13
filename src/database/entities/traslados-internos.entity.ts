@@ -14,6 +14,8 @@ export class Traslado {
   @Column({ type: 'bigint', unsigned: true, nullable: true }) recibe!:
     string | null;
   @Column({ type: 'date', nullable: true }) fecha!: string | null;
+  @Column({ type: 'bigint', unsigned: true, nullable: true })
+  motivo_traslado_id!: string | null;
   @Column({ type: 'varchar', length: 500, nullable: true }) motivo!:
     string | null;
   @Column({ type: 'bigint', unsigned: true, nullable: true }) retorno_de!:

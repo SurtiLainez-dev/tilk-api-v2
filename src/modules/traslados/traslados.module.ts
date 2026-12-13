@@ -29,6 +29,11 @@ class TrasladosController {
   ) {
     return this.servicio.leer(String(r.user.id), panel, id);
   }
+  @Get('catalogos')
+  @Header('Cache-Control', 'private, no-store')
+  catalogos(@Req() r: AuthenticatedRequest) {
+    return this.servicio.catalogos(String(r.user.id));
+  }
   @Get('inventario')
   @Header('Cache-Control', 'private, no-store')
   inventario(@Req() r: AuthenticatedRequest, @Query('origen') origen: string) {

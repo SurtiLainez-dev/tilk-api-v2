@@ -9,6 +9,8 @@ CREATE TABLE traslados_internos (
  recibe BIGINT UNSIGNED NULL,
  fecha DATE NULL,
  motivo VARCHAR(500) NULL,
+ motivo_traslado_id BIGINT UNSIGNED NULL,
+ FOREIGN KEY (motivo_traslado_id) REFERENCES motivo_traslados(id),
  retorno_de BIGINT UNSIGNED NULL,
  creado DATETIME NOT NULL,
  actualizado DATETIME NOT NULL,
