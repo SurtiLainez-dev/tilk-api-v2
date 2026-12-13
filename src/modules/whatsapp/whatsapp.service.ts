@@ -298,12 +298,12 @@ export class WhatsappService {
                     sesion.paso = 'DEPOSITO_AVISO';
                     return AVISO_DEPOSITO;
                 }
-                if (texto === '5') {
+                if (texto === '3') {
                     await this.chatwoot.asignarAgenteBonitoOriental(conversacion);
                     sesion.paso = 'DERIVADO';
                     return 'El equipo de Surti Lainez Bonito Oriental te atenderá por este chat.';
                 }
-                if (texto === '3') {
+                if (texto === '5') {
                     await this.chatwoot.asignarAgenteColeccion(conversacion);
                     sesion.paso = 'DERIVADO';
                     return CONFIRMACION_AGENTE;
