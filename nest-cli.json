@@ -6,6 +6,7 @@
   "compilerOptions": {
     "deleteOutDir": true,
     "assets": [
+      {"include":"modules/caja/cierres-automaticos.sql","outDir":"dist"},
       {
         "include": "common/mail/templates/**/*.html",
         "outDir": "dist"

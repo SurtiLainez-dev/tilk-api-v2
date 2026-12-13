@@ -20,6 +20,8 @@ services:
 
     environment:
       NODE_ENV: production
+      TZ: America/Tegucigalpa
+      CIERRES_VIRTUALES: "true"
       PORT: 3001
 
     mem_limit: 1g

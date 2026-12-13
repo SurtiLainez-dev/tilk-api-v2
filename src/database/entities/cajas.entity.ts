@@ -3,6 +3,9 @@ import { Column, Entity, Index, PrimaryGeneratedColumn } from "typeorm";
 
 @Entity({ name: "cajas" })
 export class Cajas {
+  @Column({ type: 'tinyint', default: 0, select: false }) es_virtual!: number;
+  @Column({ type: 'tinyint', default: 0, select: false }) cierre_automatico!: number;
+  @Column({ type: 'time', nullable: true, select: false }) hora_cierre_automatico!: string | null;
   @PrimaryGeneratedColumn({
     name: "id",
     type: "bigint",

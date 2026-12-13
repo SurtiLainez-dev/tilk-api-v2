@@ -78,6 +78,7 @@ import { OrdenEntregaVentasService } from '../ventas/inventario/orden-entrega-ve
 import { FacturaPdfService } from '../documentos/caja/factura-pdf.service.js';
 
 import { CajaCierresService } from './caja-cierres.service.js';
+import { CierresAutomaticosService } from './cierres-automaticos.service.js';
 import { CajaCierresConsultaService } from './caja-cierres-consulta.service.js';
 import { CajaCierresDocumentoService } from './caja-cierres-documento.service.js';
 import { CajaHistorialCierresController } from './caja-historial-cierres.controller.js';
@@ -196,6 +197,7 @@ import { CajaEgresosOtroDiaService } from './egreso/caja-egresos-otro-dia.servic
         // ====================================
 
         CajaCierresService,
+        CierresAutomaticosService,
         CajaCierresConsultaService,
         CajaHistorialCierresService,
         DepositosClientesService,

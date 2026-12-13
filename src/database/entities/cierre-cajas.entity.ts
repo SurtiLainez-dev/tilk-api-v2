@@ -2,6 +2,8 @@ import { Column, Entity, PrimaryGeneratedColumn } from "typeorm";
 
 @Entity({ name: "cierre_cajas" })
 export class CierreCajas {
+  @Column({ type: 'varchar', length: 12, default: 'MANUAL', select: false })
+  tipo_cierre!: 'MANUAL' | 'AUTOMATICO';
   @PrimaryGeneratedColumn({ name: "id", type: "bigint", unsigned: true })
   id!: string;
 

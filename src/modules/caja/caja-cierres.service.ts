@@ -245,115 +245,8 @@ export class CajaCierresService {
                 // 3. CALCULAR IMPORTES
                 // ==================================
 
-                const totales = await this.consultaService.calcular(manager, cajaId, fecha);
-
-                const total = this.centavos(totales.total);
-                const ingreso = this.centavos(totales.ingreso);
-                const egreso = this.centavos(totales.egreso);
-                const efectivo = this.centavos(totales.efectivo, true);
-
-                const descuadre = declarado - efectivo;
-                const acumulado = declarado;
-                const ahora = new Date();
-
-                // ==================================
-                // 4. REGISTRAR CIERRE
-                // ==================================
-
-                const resultado = await manager.query(`
-                    INSERT INTO cierre_cajas (
-                        cajas_id,
-                        resumen_fp,
-                        resumen,
-                        total,
-                        ingreso,
-                        egreso,
-                        efectivo,
-                        efectivo_declarado,
-                        descuadre,
-                        file,
-                        fecha,
-                        observacion,
-                        created_at,
-                        updated_at,
-                        revisado,
-                        comentario_revision,
-                        total_acumulado_h,
-                        total_acumulado,
-                        user_id
-                    ) VALUES (
-                        ?, NULL, NULL,
-                        ?, ?, ?, ?, ?, ?,
-                        NULL, ?, ?, ?, ?,
-                        0, NULL, ?, ?, ?
-                    )
-                `, [
-                    cajaId,
-                    this.decimal(total),
-                    this.decimal(ingreso),
-                    this.decimal(egreso),
-                    this.decimal(efectivo),
-                    this.decimal(declarado),
-                    this.decimal(descuadre),
-                    fecha,
-                    observacion,
-                    ahora,
-                    ahora,
-                    this.decimal(acumulado),
-                    this.decimal(acumulado),
-                    userId,
-                ]);
-
-                if (!resultado?.insertId) {
-                    throw new InternalServerErrorException('No se pudo registrar el cierre de caja.');
-                }
-
-                const cierreId = String(resultado.insertId);
-
-                // ==================================
-                // 5. REGISTRAR HISTORIAL DE CAJA
-                // ==================================
-
-                await this.registrarHistorial(
-                    manager,
-                    cajaId,
-                    cierreId,
-                    fecha,
-                    this.decimal(declarado),
-                    ahora,
-                );
-
-                // ==================================
-                // 6. PREPARAR RESPUESTA
-                // ==================================
-
-                return {
-                    success: true,
-                    message: descuadre === 0
-                        ? 'Cierre de caja registrado correctamente. Pendiente de documento firmado.'
-                        : 'Cierre de caja registrado con descuadre. Pendiente de documento firmado.',
-                    data: {
-                        fecha,
-                        total: this.decimal(total),
-                        ingreso: this.decimal(ingreso),
-                        egreso: this.decimal(egreso),
-                        efectivo: this.decimal(efectivo),
-                        efectivo_declarado: this.decimal(declarado),
-                        descuadre: this.decimal(descuadre),
-                        total_acumulado_h: this.decimal(acumulado),
-                        total_acumulado: this.decimal(acumulado),
-                        observacion,
-                        file: null,
-                        tiene_documento: false,
-                        revisado: 0,
-                        tiene_descuadre: descuadre !== 0,
-                        tipo_descuadre: descuadre === 0
-                            ? 'NINGUNO'
-                            : descuadre < 0
-                                ? 'FALTANTE'
-                                : 'SOBRANTE',
-                    },
-                };
+                const { cierreId: _id, ...registro } = await this.guardarCierre(manager, contexto, fecha, declarado, observacion, false);
+                return registro;
             });
 
             this.logger.log(`[CIERRE_REGISTRADO] Caja=${cajaId}, Fecha=${fecha}, Duracion=${Date.now() - inicio}ms`);
@@ -366,5 +259,143 @@ export class CajaCierresService {
 
             throw error;
         }
+    }
+
+    // El modo automático es interno y nunca se toma del cuerpo de una petición.
+    async registrarAutomatico(manager: EntityManager, cajaId: string, fecha: string) {
+        this.validarFecha(fecha);
+        const [caja] = await manager.query(`
+            SELECT user_id FROM cajas WHERE id=? AND es_virtual=1 AND cierre_automatico=1
+            AND ((id=46 AND codigo='SL-ONL') OR (id=47 AND codigo='SL-CTBLD'))
+            AND TIMESTAMP(?,hora_cierre_automatico)<=NOW() FOR UPDATE
+        `, [cajaId, fecha]);
+        if (!caja?.user_id) throw new ConflictException('Caja no habilitada para cierre automático');
+        const [previo] = await manager.query('SELECT id FROM cierre_cajas WHERE cajas_id=? AND fecha=? LIMIT 1 FOR UPDATE', [cajaId,fecha]);
+        if (previo) return null;
+        const [historial] = await manager.query('SELECT id FROM historial_cajas WHERE cajas_id=? AND fecha=? AND tipo_documento=7 LIMIT 1', [cajaId,fecha]);
+        if (historial) throw new ConflictException('Hay un movimiento de cierre sin cabecera. Revisar antes de volver a cerrar.');
+        const registro = await this.guardarCierre(manager, { cajaId, userId:String(caja.user_id) }, fecha, 0,
+            'Cierre automático de caja virtual, sin arqueo físico.', true);
+        return registro.cierreId;
+    }
+
+    private async guardarCierre(manager: EntityManager, {cajaId,userId}: ContextoCierreCaja, fecha:string,
+        declarado:number, observacion:string|null, automatico:boolean) {
+        const totales = await this.consultaService.calcular(manager, cajaId, fecha);
+
+        const total = this.centavos(totales.total);
+        const ingreso = this.centavos(totales.ingreso);
+        const egreso = this.centavos(totales.egreso);
+        const efectivo = this.centavos(totales.efectivo, true);
+
+        if (automatico && efectivo !== 0) {
+            throw new ConflictException('Caja virtual con efectivo neto. Se requiere revisión sin declarar un arqueo ficticio.');
+        }
+        const descuadre = declarado - efectivo;
+        const acumulado = declarado;
+        const ahora = new Date();
+
+        // ==================================
+        // 4. REGISTRAR CIERRE
+        // ==================================
+
+        const resultado = await manager.query(`
+            INSERT INTO cierre_cajas (
+                cajas_id,
+                resumen_fp,
+                resumen,
+                total,
+                ingreso,
+                egreso,
+                efectivo,
+                efectivo_declarado,
+                descuadre,
+                file,
+                fecha,
+                observacion,
+                created_at,
+                updated_at,
+                revisado,
+                comentario_revision,
+                total_acumulado_h,
+                total_acumulado,
+                user_id
+            ) VALUES (
+                ?, NULL, NULL,
+                ?, ?, ?, ?, ?, ?,
+                NULL, ?, ?, ?, ?,
+                0, NULL, ?, ?, ?
+            )
+        `, [
+            cajaId,
+            this.decimal(total),
+            this.decimal(ingreso),
+            this.decimal(egreso),
+            this.decimal(efectivo),
+            this.decimal(declarado),
+            this.decimal(descuadre),
+            fecha,
+            observacion,
+            ahora,
+            ahora,
+            this.decimal(acumulado),
+            this.decimal(acumulado),
+            userId,
+        ]);
+
+        if (!resultado?.insertId) {
+            throw new InternalServerErrorException('No se pudo registrar el cierre de caja.');
+        }
+
+        const cierreId = String(resultado.insertId);
+        if (automatico) {
+            await manager.query("UPDATE cierre_cajas SET tipo_cierre='AUTOMATICO' WHERE id=?", [cierreId]);
+        }
+
+        // ==================================
+        // 5. REGISTRAR HISTORIAL DE CAJA
+        // ==================================
+
+        await this.registrarHistorial(
+            manager,
+            cajaId,
+            cierreId,
+            fecha,
+            this.decimal(declarado),
+            ahora,
+        );
+
+        // ==================================
+        // 6. PREPARAR RESPUESTA
+        // ==================================
+
+        return {
+            cierreId,
+            success: true,
+            message: descuadre === 0
+                ? 'Cierre de caja registrado correctamente. Pendiente de documento firmado.'
+                : 'Cierre de caja registrado con descuadre. Pendiente de documento firmado.',
+            data: {
+                fecha,
+                total: this.decimal(total),
+                ingreso: this.decimal(ingreso),
+                egreso: this.decimal(egreso),
+                efectivo: this.decimal(efectivo),
+                efectivo_declarado: this.decimal(declarado),
+                descuadre: this.decimal(descuadre),
+                total_acumulado_h: this.decimal(acumulado),
+                total_acumulado: this.decimal(acumulado),
+                observacion,
+                file: null,
+                tiene_documento: false,
+                revisado: 0,
+                tiene_descuadre: descuadre !== 0,
+                tipo_descuadre: descuadre === 0
+                    ? 'NINGUNO'
+                    : descuadre < 0
+                        ? 'FALTANTE'
+                        : 'SOBRANTE',
+            },
+        };
     }
 }
