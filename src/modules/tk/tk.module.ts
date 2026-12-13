@@ -19,8 +19,9 @@ class TkController {
 
     @Get('contenido/:tipo')
     @Header('Cache-Control', 'no-store')
-    publicaciones(@Req() req: AuthenticatedRequest, @Param('tipo') tipo: string, @Query('antes') antes?: string) {
-        return this.contenido.listar(req.user.id, tipo, antes);
+    publicaciones(@Req() req: AuthenticatedRequest, @Param('tipo') tipo: string, @Query('antes') antes?: string,
+        @Query('q') q?: string) {
+        return this.contenido.listar(req.user.id, tipo, antes, q);
     }
 
     @Post('contenido/:tipo')

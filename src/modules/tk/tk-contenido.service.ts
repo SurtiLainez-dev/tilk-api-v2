@@ -63,24 +63,27 @@ export class TkContenidoService {
         return html;
     }
 
-    private audienciaSql = `(c.autor_id=? OR EXISTS (
+    private audienciaSql = `((c.tipo='MANUAL' AND c.visibilidad='PUBLICO') OR c.autor_id=? OR EXISTS (
         SELECT 1 FROM t_k_contenido_accesos a WHERE a.contenido_id=c.id AND
         ((a.tipo='USUARIO' AND a.destino_id=?) OR (c.tipo='FORO' AND a.tipo='GRUPO' AND EXISTS (
             SELECT 1 FROM t_k_task_grupo_users gu WHERE gu.t_k_task_grupo_id=a.destino_id AND gu.user_id=?
         )))
     ))`;
 
-    async listar(usuario: number, tipo: string, antes?: string) {
+    async listar(usuario: number, tipo: string, antes?: string, busqueda?: string) {
         await this.acceso(usuario);
         const cursor = antes == null ? null : this.id(antes);
-        return this.db.query(`SELECT CAST(c.id AS CHAR) id,c.titulo,c.created_at,u.usuario autor
+        const texto = typeof busqueda === 'string' ? busqueda.trim().slice(0, 160) : '';
+        const filtro = texto ? '%' + texto.replace(/[!%_]/g, '!$&') + '%' : null;
+        return this.db.query(`SELECT CAST(c.id AS CHAR) id,c.titulo,c.visibilidad,c.created_at,u.usuario autor
             FROM t_k_contenido c LEFT JOIN users u ON u.id=c.autor_id
-            WHERE c.tipo=? AND (? IS NULL OR c.id<?) AND ${this.audienciaSql} ORDER BY c.id DESC LIMIT 30`,
-            [this.tipo(tipo),cursor,cursor,usuario,usuario,usuario]);
+            WHERE c.tipo=? AND (? IS NULL OR c.id<?) AND (? IS NULL OR c.titulo LIKE ? ESCAPE '!')
+            AND ${this.audienciaSql} ORDER BY c.id DESC LIMIT 30`,
+            [this.tipo(tipo),cursor,cursor,filtro,filtro,usuario,usuario,usuario]);
     }
 
     private async obtener(db: EntityManager, usuario: number, tipo: string, id: string) {
-        const [entrada] = await db.query(`SELECT CAST(c.id AS CHAR) id,c.titulo,c.contenido,c.created_at,CAST(c.autor_id AS CHAR) autor_id,u.usuario autor
+        const [entrada] = await db.query(`SELECT CAST(c.id AS CHAR) id,c.titulo,c.contenido,c.visibilidad,c.created_at,CAST(c.autor_id AS CHAR) autor_id,u.usuario autor
             FROM t_k_contenido c LEFT JOIN users u ON u.id=c.autor_id
             WHERE c.tipo=? AND c.id=? AND ${this.audienciaSql}`, [this.tipo(tipo),this.id(id),usuario,usuario,usuario]);
         if (!entrada) throw new NotFoundException('Publicación no encontrada.');
@@ -99,7 +102,7 @@ export class TkContenidoService {
             await this.obtener(this.db.manager,usuario,contexto.tipo,contexto.id);
             return this.db.query(`SELECT CAST(u.id AS CHAR) id,u.usuario nombre FROM users u JOIN t_k_contenido c ON c.id=?
                 WHERE u.estado=1 AND u.cliente_id IS NULL AND (u.tipo_usuario_id=1 OR u.colaborador_id IS NOT NULL)
-                AND u.usuario LIKE ? ESCAPE '!' AND (c.autor_id=u.id OR EXISTS (
+                AND u.usuario LIKE ? ESCAPE '!' AND ((c.tipo='MANUAL' AND c.visibilidad='PUBLICO') OR c.autor_id=u.id OR EXISTS (
                     SELECT 1 FROM t_k_contenido_accesos a WHERE a.contenido_id=c.id AND
                     ((a.tipo='USUARIO' AND a.destino_id=u.id) OR (a.tipo='GRUPO' AND c.tipo='FORO' AND EXISTS (
                         SELECT 1 FROM t_k_task_grupo_users gu WHERE gu.t_k_task_grupo_id=a.destino_id AND gu.user_id=u.id
@@ -112,15 +115,19 @@ export class TkContenidoService {
     }
 
     async publicar(usuario: number, clase: string, body: {
-        titulo?: unknown; usuarios?: unknown; grupos?: unknown;
+        titulo?: unknown; usuarios?: unknown; grupos?: unknown; visibilidad?: unknown;
         paginas?: { titulo?: unknown; cuerpo?: unknown; diapositiva?: unknown; archivos?: unknown }[];
     }) {
         await this.acceso(usuario, true);
         const tipo = this.tipo(clase);
         const titulo = this.texto(body?.titulo,160);
-        const usuarios = this.ids(body?.usuarios,100);
+        const visibilidad = body?.visibilidad ?? 'PRIVADO';
+        if (visibilidad !== 'PRIVADO' && (tipo !== 'MANUAL' || visibilidad !== 'PUBLICO')) {
+            throw new BadRequestException('Visibilidad inválida para la publicación.');
+        }
+        const usuarios = visibilidad === 'PUBLICO' ? [] : this.ids(body?.usuarios,100);
         const grupos = this.ids(body?.grupos,30);
-        if ((!usuarios.length && !grupos.length) || (tipo === 'MANUAL' && grupos.length)) {
+        if ((visibilidad === 'PRIVADO' && !usuarios.length && !grupos.length) || (tipo === 'MANUAL' && grupos.length)) {
             throw new BadRequestException('Selecciona los destinatarios permitidos para la publicación.');
         }
         if (!Array.isArray(body?.paginas) || !body.paginas.length || body.paginas.length > (tipo === 'FORO' ? 1 : 30)) {
@@ -140,10 +147,13 @@ export class TkContenidoService {
                 const disponibles = await db.query('SELECT id FROM t_k_task_grupos WHERE id IN (?)', [grupos]);
                 if (disponibles.length !== grupos.length) throw new BadRequestException('Hay grupos inválidos.');
             }
-            await db.query('INSERT INTO t_k_contenido (tipo,autor_id,titulo,contenido) VALUES (?,?,?,?)',[tipo,usuario,titulo,'']);
+            await db.query('INSERT INTO t_k_contenido (tipo,autor_id,titulo,contenido,visibilidad) VALUES (?,?,?,?,?)',
+                [tipo,usuario,titulo,'',visibilidad]);
             const [{id}] = await db.query('SELECT CAST(LAST_INSERT_ID() AS CHAR) id');
             const accesos = [...usuarios.map(u => [id,'USUARIO',u]), ...grupos.map(g => [id,'GRUPO',g])];
-            await db.query('INSERT INTO t_k_contenido_accesos (contenido_id,tipo,destino_id) VALUES ?', [accesos]);
+            if (accesos.length) {
+                await db.query('INSERT INTO t_k_contenido_accesos (contenido_id,tipo,destino_id) VALUES ?', [accesos]);
+            }
             for (const [orden,pagina] of paginas.entries()) {
                 await db.query('INSERT INTO t_k_contenido_paginas (contenido_id,orden,titulo,cuerpo,diapositiva) VALUES (?,?,?,?,?)',
                     [id,orden+1,pagina.titulo,pagina.cuerpo,pagina.diapositiva]);
