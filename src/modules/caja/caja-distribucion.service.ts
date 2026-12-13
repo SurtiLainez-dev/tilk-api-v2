@@ -165,22 +165,6 @@ export class CajaDistribucionService {
             );
         }
 
-        const saldoVenta = this.aCentavos(
-            venta.saldo_actual,
-        );
-
-        if (saldoVenta < 0) {
-            throw new UnprocessableEntityException(
-                'La venta tiene un saldo negativo. Notifica a soporte.',
-            );
-        }
-
-        if (montoCentavos > saldoVenta) {
-            throw new BadRequestException(
-                'El monto no puede superar el saldo actual de la venta.',
-            );
-        }
-
         // ======================================
         // 3. CONSULTAR OBLIGACIONES PENDIENTES
         // ======================================
@@ -209,6 +193,11 @@ export class CajaDistribucionService {
             throw new UnprocessableEntityException(
                 'La venta no tiene obligaciones pendientes.',
             );
+        }
+
+        const saldoVenta = registros.reduce((total, cuota) => total + this.aCentavos(cuota.saldo_actual), 0);
+        if (montoCentavos > saldoVenta) {
+            throw new BadRequestException('El monto no puede superar el saldo de las obligaciones pendientes.');
         }
 
         // ======================================

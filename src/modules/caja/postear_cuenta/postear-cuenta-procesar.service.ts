@@ -168,6 +168,14 @@ export class PostearCuentaProcesarService {
      * Se ejecuta dentro de la transacción principal.
      */
     private async recalcularVenta(manager: EntityManager, ventaId: string) {
+        await manager.query(`
+            UPDATE pagos_contratos
+            SET saldo_cap = GREATEST(saldo_cap, 0),
+                mora = GREATEST(mora, 0),
+                saldo_actual = GREATEST(saldo_actual, 0)
+            WHERE venta_id = ? AND estado = 3
+              AND (saldo_cap < 0 OR mora < 0 OR saldo_actual < 0)
+        `, [ventaId]);
         const ventas = await manager.query(`
             SELECT id
             FROM ventas
@@ -451,8 +459,7 @@ export class PostearCuentaProcesarService {
                     id,
                     slug,
                     cliente_id,
-                    sucursal_id,
-                    saldo_actual
+                    sucursal_id
                 FROM ventas
                 WHERE id = ?
                 FOR UPDATE
@@ -469,11 +476,6 @@ export class PostearCuentaProcesarService {
             }
 
             const sucursalId = this.validarId(venta.sucursal_id, 'sucursal_id');
-            const saldoAnterior = this.centavos(venta.saldo_actual, 'saldo_actual');
-
-            if (monto > saldoAnterior) {
-                throw new ConflictException('El pago supera el saldo actual de la venta. Vuelve a distribuir el pago.');
-            }
 
             // 5. Verificar forma de pago.
 
@@ -512,6 +514,11 @@ export class PostearCuentaProcesarService {
 
             if (!cuotas.length) {
                 throw new ConflictException('La venta no tiene obligaciones pendientes.');
+            }
+
+            const saldoAnterior = cuotas.reduce((total, cuota) => total + this.centavos(cuota.saldo_actual, 'saldo_actual'), 0);
+            if (monto > saldoAnterior) {
+                throw new ConflictException('El pago supera el saldo de las obligaciones pendientes. Vuelve a distribuir el pago.');
             }
 
             // 7. Distribución definitiva.
