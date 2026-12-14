@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, Req, Res, BadRequestException, UnauthorizedException, ForbiddenException, NotFoundException, ConflictException, UseGuards, Logger } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, Query, Req, Res, BadRequestException, UnauthorizedException, ForbiddenException, NotFoundException, ConflictException, UseGuards, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import type { FastifyReply } from 'fastify';
 
@@ -168,6 +168,7 @@ export class DocumentosController {
     @Get('factura/:codigo/pdf')
     async obtenerFacturaPdf(
         @Param('codigo') codigo: string,
+        @Query('factura_id') facturaId: string | undefined,
         @Req() request: AuthenticatedRequest,
         @Res() reply: FastifyReply,
     ) {
@@ -184,7 +185,7 @@ export class DocumentosController {
 
         this.logger.log(`[DOCUMENTOS] Generando factura=${codigoFactura}, Usuario=${request.user.id}`);
 
-        const pdf = await this.documentosService.generarFactura(codigoFactura);
+        const pdf = await this.documentosService.generarFactura(codigoFactura, facturaId);
 
         const codigoArchivo = codigoFactura.replace(/[^a-zA-Z0-9_-]/g, '_');
         const nombreArchivo = `factura-${codigoArchivo}.pdf`;

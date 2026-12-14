@@ -53,7 +53,7 @@ export class CajasHoyController {
             } else if (tipo_documento === 1 && documento.factura?.contador) {
                 const contador = String(documento.factura.contador);
                 const codigo = contador.includes('-') ? contador : referencia || contador;
-                pdf = `/documentos/factura/${encodeURIComponent(codigo)}/pdf`;
+                pdf = `/documentos/factura/${encodeURIComponent(codigo)}/pdf?factura_id=${encodeURIComponent(documento.factura.id)}`;
             } else if (tipo_documento === 7) {
                 pdf = `/documentos/cierre-caja/${encodeURIComponent(detalle.caja.slug)}/${detalle.consulta.fecha}/pdf`;
             }

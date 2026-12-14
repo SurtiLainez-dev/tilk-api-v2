@@ -705,7 +705,7 @@ export class DocumentosService {
     // GENERAR PDF DE FACTURA
     // ==========================================
 
-    async generarFactura(codigo: string): Promise<Buffer> {
+    async generarFactura(codigo: string, facturaId?: string): Promise<Buffer> {
         const inicio = Date.now();
         const codigoLimpio = codigo?.trim();
         const prefijo = `[FACTURA-PDF:${randomUUID().slice(0, 8)}]`;
@@ -715,6 +715,10 @@ export class DocumentosService {
         try {
             if (!codigoLimpio) {
                 throw new BadRequestException('Código de factura no proporcionado.');
+            }
+            if (facturaId !== undefined && (typeof facturaId !== 'string' || !/^[1-9]\d{0,19}$/.test(facturaId)
+                || BigInt(facturaId) > 18446744073709551615n)) {
+                throw new BadRequestException('Identificador de factura inválido.');
             }
 
             // ========================================
@@ -763,7 +767,7 @@ export class DocumentosService {
                 INNER JOIN directrices__impresions di
                     ON di.id = fv.directrices__impresion_id
 
-                WHERE fv.contador = ?
+                WHERE ${facturaId ? 'fv.id = ? AND ' : ''}(fv.contador = ?
                    OR (
                         fv.contador NOT LIKE '%-%'
                         AND CONCAT(
@@ -771,11 +775,11 @@ export class DocumentosService {
                             '-',
                             LPAD(fv.contador, 8, '0')
                         ) = ?
-                   )
+                   ))
 
                 LIMIT 2
                 `,
-                [codigoLimpio, codigoLimpio],
+                facturaId ? [facturaId, codigoLimpio, codigoLimpio] : [codigoLimpio, codigoLimpio],
             );
 
             if (!facturas.length) {
