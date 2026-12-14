@@ -106,6 +106,25 @@ export class AuditoriaCajaChicaService {
         );
     }
 
+    async comentarios(usuario: string, slug: string, id: string) {
+        await this.partida(usuario, slug, id);
+        return this.db.query(
+            `SELECT CAST(c.id AS CHAR) id, CAST(c.usuario_id AS CHAR) usuario_id, u.usuario autor,
+                    c.comentario, DATE_FORMAT(c.created_at, '%Y-%m-%d %H:%i:%s') fecha
+             FROM tk2_ct_comentarios_caja_chica c LEFT JOIN users u ON u.id = c.usuario_id
+             WHERE c.movimiento_id = ? ORDER BY c.id`, [id],
+        );
+    }
+
+    async comentar(usuario: string, slug: string, id: string, comentario: string) {
+        await this.partida(usuario, slug, id);
+        await this.db.query(
+            'INSERT INTO tk2_ct_comentarios_caja_chica (movimiento_id, usuario_id, comentario) VALUES (?, ?, ?)',
+            [id, usuario, comentario],
+        );
+        return { guardado: true };
+    }
+
     private validarId(id: string) {
         if (!/^[1-9]\d{0,19}$/.test(id) || BigInt(id) > 18446744073709551615n) {
             throw new BadRequestException('Identificador inválido.');

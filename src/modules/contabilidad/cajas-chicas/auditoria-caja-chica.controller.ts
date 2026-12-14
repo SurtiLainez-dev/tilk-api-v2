@@ -12,6 +12,13 @@ class RevisarDto {
     revisado!: boolean;
 }
 
+class ComentarioMovimientoDto {
+    @IsString()
+    @Matches(/\S/)
+    @MaxLength(2000)
+    comentario!: string;
+}
+
 class CerrarDto {
     @Matches(/^[1-9]\d{0,19}$/)
     asignacion_id!: string;
@@ -70,6 +77,16 @@ export class AuditoriaCajaChicaController {
     @Post(':slug/movimientos/:id/revision')
     revisar(@Req() req: AuthenticatedRequest, @Param('slug') slug: string, @Param('id') id: string, @Body() dto: RevisarDto) {
         return this.auditoria.revisar(String(req.user.id), slug, id, dto.revisado);
+    }
+
+    @Get(':slug/movimientos/:id/comentarios')
+    comentarios(@Req() req: AuthenticatedRequest, @Param('slug') slug: string, @Param('id') id: string) {
+        return this.auditoria.comentarios(String(req.user.id), slug, id);
+    }
+
+    @Post(':slug/movimientos/:id/comentarios')
+    comentar(@Req() req: AuthenticatedRequest, @Param('slug') slug: string, @Param('id') id: string, @Body() dto: ComentarioMovimientoDto) {
+        return this.auditoria.comentar(String(req.user.id), slug, id, dto.comentario.trim());
     }
 
     @Post(':slug/movimientos/:id/reversion')
