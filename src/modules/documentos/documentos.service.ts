@@ -917,17 +917,6 @@ export class DocumentosService {
                     );
                 }
 
-                if (
-                    !Number.isFinite(precio) ||
-                    !Number.isFinite(total) ||
-                    precio < 0 ||
-                    total < 0
-                ) {
-                    throw new BadRequestException(
-                        `Importe inválido para ${detalle.nombre_articulo}.`,
-                    );
-                }
-
                 articulos.push({
                     nombre_articulo: this.texto(
                         detalle.nombre_articulo,
@@ -948,39 +937,8 @@ export class DocumentosService {
                 });
             }
 
-            // ========================================
-            // 5. VALIDAR TOTAL DE FACTURA
-            // ========================================
-
-            paso = 'VALIDAR_TOTALES';
-
+            // La reimpresión muestra los importes registrados al emitir.
             const totalFactura = this.redondear(Number(factura.total));
-
-            if (!Number.isFinite(totalFactura) || totalFactura < 0) {
-                throw new BadRequestException(
-                    'La factura contiene un total inválido.',
-                );
-            }
-
-            const totalArticulos = this.redondear(
-                articulos.reduce(
-                    (acumulado, articulo) => acumulado + articulo.total,
-                    0,
-                ),
-            );
-
-            if (
-                Math.round(totalFactura * 100) !==
-                Math.round(totalArticulos * 100)
-            ) {
-                this.logger.error(
-                    `${prefijo} Total factura=${totalFactura}, Total artículos=${totalArticulos}`,
-                );
-
-                throw new InternalServerErrorException(
-                    'El total de la factura no coincide con sus artículos.',
-                );
-            }
 
             // ========================================
 // 6. CONSTRUIR NUMERACIÓN FISCAL
@@ -1081,9 +1039,9 @@ export class DocumentosService {
 
                 articulos,
 
-                sub_total: this.numero(factura.sub_total),
-                impuesto: this.numero(factura.impuesto),
-                descuento: this.numero(factura.descuento),
+                sub_total: Number(factura.sub_total ?? 0),
+                impuesto: Number(factura.impuesto ?? 0),
+                descuento: Number(factura.descuento ?? 0),
                 total: totalFactura,
 
                 efectivo: this.redondear(
@@ -1096,7 +1054,7 @@ export class DocumentosService {
 
                 monto_letras: this.texto(
                     factura.total_string,
-                ) || this.letras(totalFactura),
+                ) || (Number.isFinite(totalFactura) ? this.letras(totalFactura) : ''),
 
                 forma_pago: null,
 

@@ -106,6 +106,7 @@ export class FacturaPdfService {
     // ==========================================
 
     private formatoMonto(valor: number): string {
+        if (!Number.isFinite(valor)) return '—';
         return Number(valor ?? 0).toLocaleString('es-HN', {
             minimumFractionDigits: 2,
             maximumFractionDigits: 2,
@@ -268,9 +269,6 @@ export class FacturaPdfService {
             throw new Error('La factura no contiene artículos.');
         }
 
-        this.centavos(datos.total);
-        this.centavos(datos.efectivo);
-        this.centavos(datos.cambio);
     }
 
     // ==========================================
@@ -356,14 +354,6 @@ export class FacturaPdfService {
             this.validarFactura(datos);
 
             this.logger.log(`${prefijo} PASO 1 OK: Factura validada`);
-
-            // ======================================
-            // 2. CALCULAR IMPUESTOS
-            // ======================================
-
-            this.centavos(datos.sub_total);
-            this.centavos(datos.impuesto);
-            this.centavos(datos.descuento);
 
             // ======================================
             // 3. LEER PLANTILLA HTML
