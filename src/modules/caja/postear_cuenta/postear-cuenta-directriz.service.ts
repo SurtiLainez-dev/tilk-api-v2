@@ -103,11 +103,22 @@ export class PostearCuentaDirectrizService {
             const actual = this.convertirContador(directriz.contador_actual, 'contador_actual');
             const inicial = this.convertirContador(directriz.contador_inicial, 'contador_inicial');
             const final = this.convertirContador(directriz.contador_final, 'contador_final');
-            const contadorGenerado = actual + inicial;
+            const base = tipo === 2
+                ? this.convertirContador(directriz.inicio_contador, 'inicio_contador')
+                : inicial;
+            if (base < inicial) throw new ConflictException('El inicio de la directriz está por debajo del rango autorizado.');
+            const contadorGenerado = actual + base;
 
             if (contadorGenerado > final) throw new ConflictException('La directriz alcanzó el contador final permitido.');
 
-            const codigo = this.generarCodigo(actual, inicial, directriz.codigo_post_contador, tipo);
+            const codigo = this.generarCodigo(actual, base, directriz.codigo_post_contador, tipo);
+            if (tipo === 2) {
+                const existente = await manager.query(`
+                    SELECT id FROM factura_ventas
+                    WHERE contador = ? LIMIT 1
+                `, [codigo]);
+                if (existente.length) throw new ConflictException(`El folio fiscal ${codigo} ya fue emitido. Revise el contador de la directriz.`);
+            }
             this.logger.log(`[DIRECTRIZ] Código preparado=${codigo}, directriz=${directriz.id}`);
 
             return {
