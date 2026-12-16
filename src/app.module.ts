@@ -1,4 +1,5 @@
 import { GestionesSacModule } from './modules/gestiones-sac/gestiones-sac.module.js';
+import { ChatInternoModule } from './modules/chat-interno/chat-interno.module.js';
 import { TrasladosModule } from './modules/traslados/traslados.module.js';
 import { TkModule } from './modules/tk/tk.module.js';
 import { CobrosModule } from './modules/cobros/cobros.module.js';
@@ -76,6 +77,7 @@ import { TraspasosModule } from './modules/traspasos/traspasos.module.js';
     TraspasosModule,
     TrasladosModule,
     TkModule,
+    ChatInternoModule,
     GestionesSacModule,
   ],
 
