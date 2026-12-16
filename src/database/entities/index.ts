@@ -277,3 +277,4 @@ export * from './tk2-ct-partidas.entity.js';
 export * from './tk2-ct-movimientos.entity.js';
 export * from './tk2-ct-configuraciones.entity.js';
 export * from './traslados-internos.entity.js';
+export * from './gestiones-sac.entity.js';

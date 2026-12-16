@@ -52,7 +52,10 @@ export class ActualizarPagosContratosService {
 
             for (const pago of pagos) {
                 const tieneMora = Number(pago.estado) === 2 && Number(pago.mora) > 0;
-                const diasMora = tieneMora ? this.calcularDiasMora(pago.fecha_pago, pago.dias_gracia) : 0;
+                const historico = Number(pago.dias_mora ?? 0);
+                const diasMora = tieneMora
+                    ? Math.max(historico, this.calcularDiasMora(pago.fecha_pago, pago.dias_gracia))
+                    : historico;
 
                 if (Number(pago.dias_mora ?? 0) !== diasMora) {
                     await manager.query('UPDATE pagos_contratos SET dias_mora = ? WHERE id = ?', [diasMora, pago.id]);
@@ -115,6 +118,12 @@ export class ActualizarPagosContratosService {
                 const nuevoCapital = abono.tipo === 'CAPITAL' ? saldoCap - abonado : saldoCap;
                 const nuevoSaldo = saldoActual - abonado;
 
+                // Registrar el atraso antes de que el abono cambie el estado de la cuota.
+                const historico = Number(pago.dias_mora ?? 0);
+                const diasMora = (Number(pago.estado) === 2 && mora > 0) || nuevaMora > 0
+                    ? Math.max(historico, this.calcularDiasMora(pago.fecha_pago, pago.dias_gracia))
+                    : historico;
+
                 pago.mora = nuevaMora / 100;
                 pago.saldo_cap = nuevoCapital / 100;
                 pago.saldo_actual = nuevoSaldo / 100;
@@ -124,8 +133,7 @@ export class ActualizarPagosContratosService {
                 else if (nuevoSaldo > 0 || nuevoCapital > 0) pago.estado = 1;
                 else pago.estado = 3;
 
-                const diasMora = pago.estado === 2 ? this.calcularDiasMora(pago.fecha_pago, pago.dias_gracia) : 0;
-                pago.dias_mora = diasMora;
+                if (diasMora !== historico) pago.dias_mora = diasMora;
 
                 await repository.save(pago);
 
