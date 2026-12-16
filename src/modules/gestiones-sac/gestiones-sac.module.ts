@@ -121,6 +121,8 @@ class RegistroNocturnoSac implements OnApplicationBootstrap, OnModuleDestroy {
                     SELECT f.venta_id,f.factura_id,f.fecha_venta,f.sucursal_id
                     FROM sac_gestion_facturas_fuente f WHERE f.fecha_venta=?
                     AND NOT EXISTS (SELECT 1 FROM sac_gestiones g WHERE g.venta_id=f.venta_id)
+                    AND NOT EXISTS (SELECT 1 FROM factura_ventas anterior
+                      WHERE anterior.venta_id=f.venta_id AND anterior.fecha=f.fecha_venta AND anterior.id<f.factura_id)
                     ORDER BY f.factura_id ON DUPLICATE KEY UPDATE venta_id=sac_gestiones.venta_id`,
           [dia],
         );
