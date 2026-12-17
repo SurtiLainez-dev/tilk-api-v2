@@ -96,8 +96,8 @@ class TkController {
 
     @Get('tickets/catalogos')
     @Header('Cache-Control', 'no-store')
-    catalogos(@Req() req: AuthenticatedRequest) {
-        return this.tickets.catalogos(req.user.id);
+    catalogos(@Req() req: AuthenticatedRequest, @Query('ticket') ticket?: string) {
+        return this.tickets.catalogos(req.user.id, ticket);
     }
 
     @Get('tickets/:id')
@@ -109,6 +109,35 @@ class TkController {
     @Post('tickets')
     crear(@Req() req: AuthenticatedRequest, @Body() body: Parameters<TkTicketsService['crear']>[1]) {
         return this.tickets.crear(req.user.id, body ?? {});
+    }
+
+    @Get('tickets/:id/comentarios')
+    @Header('Cache-Control', 'no-store')
+    comentariosTicket(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
+        return this.tickets.comentarios(req.user.id, id);
+    }
+
+    @Post('tickets/:id/comentarios')
+    comentarTicket(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Body() body: Parameters<TkTicketsService['comentar']>[2]) {
+        return this.tickets.comentar(req.user.id, id, body);
+    }
+
+    @Put('tickets/:id/etiquetas')
+    etiquetasTicket(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Body() body: { etiquetas?: unknown }) {
+        return this.tickets.etiquetas(req.user.id, id, body?.etiquetas);
+    }
+
+    @Get('tickets/:id/documentos')
+    @Header('Cache-Control', 'no-store')
+    documentosTicket(@Req() req: AuthenticatedRequest, @Param('id') id: string) {
+        return this.tickets.documentos(req.user.id, id);
+    }
+
+    @Post('tickets/:id/documentos')
+    @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 10_000_000, files: 1, fields: 1 } }))
+    adjuntarTicket(@Req() req: AuthenticatedRequest, @Param('id') id: string,
+        @UploadedFile() archivo?: { originalname: string; buffer: Buffer }, @Body('detalle') detalle?: string) {
+        return this.tickets.adjuntar(req.user.id, id, archivo, detalle);
     }
 
     @Post('tickets/:id/tomar')
