@@ -277,7 +277,7 @@ class GestionesSacController {
     const pendientes = vista !== 'realizadas';
     const filas = await this.db.query(
       `
-            SELECT CAST(g.venta_id AS CHAR) venta_id, f.contador factura,
+            SELECT CAST(g.venta_id AS CHAR) venta_id, f.contador factura, v.cod cuenta,
                 DATE_FORMAT(g.fecha_venta,'%Y-%m-%d') fecha, s.nombre sucursal, v.tipo_venta,
                 CONCAT_WS(' ',c.nombres,c.apellidos) cliente, g.estado, u.usuario agente,
                 (SELECT CONCAT_WS(' ',t.cod_pais,t.tel) FROM telefonos_clientes t
@@ -361,7 +361,7 @@ class GestionesSacController {
     const clave = id(venta);
     const [[gestion], articulos, intentos] = await Promise.all([
       this.db.query(
-        `SELECT CAST(g.venta_id AS CHAR) venta_id, f.contador factura,
+        `SELECT CAST(g.venta_id AS CHAR) venta_id, f.contador factura, v.cod cuenta,
                 DATE_FORMAT(g.fecha_venta,'%Y-%m-%d') fecha, s.nombre sucursal, v.tipo_venta,
                 CONCAT_WS(' ',c.nombres,c.apellidos) cliente, g.estado, u.usuario agente,
                 g.cuestionario,g.respuestas,DATE_FORMAT(g.finalizada_at,'%Y-%m-%d %H:%i') finalizada,
