@@ -1,4 +1,5 @@
-import { BadRequestException, Controller, Get, Injectable, NotFoundException, Param, Query, Req, StreamableFile } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Header, Injectable, NotFoundException, Param, Post, Query, Req, StreamableFile } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { DataSource } from 'typeorm';
 import { PermisosService } from '../../common/permisos/permisos.service.js';
@@ -17,7 +18,7 @@ interface MotocicletaVendida {
 const seleccion = `
     SELECT CAST(m.id AS CHAR) AS id, m.chasis, m.motor, m.placa, m.anio, m.cilindraje,
            COALESCE(NULLIF(m.color, ''), r.color) AS color, a.nombre_articulo, a.modelo, marca.nombre AS marca,
-           v.cod AS cuenta, v.tipo_venta, DATE_FORMAT(v.created_at, '%Y-%m-%d') AS fecha_venta,
+           CAST(v.id AS CHAR) AS venta_id, v.cod AS cuenta, v.tipo_venta, DATE_FORMAT(v.created_at, '%Y-%m-%d') AS fecha_venta,
            CONCAT_WS(' ', c.nombres, c.apellidos) AS cliente, c.identidad,
            s.nombre AS sucursal, s.direccion_completa AS direccion
     FROM motocicletas m
@@ -61,18 +62,40 @@ export class PermisosMotocicletasService {
         };
     }
 
-    async pdf(id: string) {
+    async pdf(id: string, registrar = false) {
         if (!/^[1-9]\d{0,19}$/.test(id)) throw new BadRequestException('Motocicleta inválida.');
-        const [moto] = await this.db.query(seleccion + ' AND m.id = ?', [id]);
-        if (!moto || !moto.cuenta || !moto.cliente || !moto.identidad || !moto.chasis || !moto.motor) {
-            throw new NotFoundException('La motocicleta vendida requiere una cuenta, un cliente identificado, chasis y motor.');
-        }
+        const { moto, permiso } = await this.db.transaction(async manager => {
+            await manager.query('SELECT id FROM motocicletas WHERE id = ? FOR UPDATE', [id]);
+            const [moto] = await manager.query(seleccion + ' AND m.id = ?', [id]);
+            if (!moto?.cuenta || !moto.cliente || !moto.identidad || !moto.chasis || !moto.motor) {
+                throw new NotFoundException('La motocicleta vendida requiere una cuenta, un cliente identificado, chasis y motor.');
+            }
+            const [existente] = await manager.query(
+                `SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS registrado,
+                        DATE_FORMAT(fecha_vencimiento, '%Y-%m-%d') AS vence
+                 FROM permiso_circulars WHERE venta_id = ? AND motocicleta_id = ?
+                 ORDER BY id DESC LIMIT 1 FOR UPDATE`, [moto.venta_id, id],
+            );
+            if (existente) return { moto, permiso: existente };
+            if (!registrar) throw new NotFoundException('El permiso aún no está registrado.');
+            const registrado = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Tegucigalpa' }).format(new Date());
+            const limite = new Date(registrado + 'T00:00:00Z');
+            limite.setUTCDate(limite.getUTCDate() + 30);
+            const vence = limite.toISOString().slice(0, 10);
+            await manager.query(
+                `INSERT INTO permiso_circulars (venta_id, motocicleta_id, cod, fecha_vencimiento, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?)`,
+                [moto.venta_id, id, 'TK-' + randomBytes(6).toString('hex').toUpperCase(), vence, registrado, registrado],
+            );
+            return { moto, permiso: { registrado, vence } };
+        });
         const cargarImagen = async (nombre: string) => {
             const archivo = await readFile(new URL('../contabilidad/partidas/assets/' + nombre, import.meta.url));
             return 'data:image/png;base64,' + archivo.toString('base64');
         };
         const [logo, firma] = await Promise.all([cargarImagen('logo-lainez.png'), cargarImagen('firma-gerencia-permiso.png')]);
-        const fecha = new Intl.DateTimeFormat('es-HN', { dateStyle: 'long', timeZone: 'America/Tegucigalpa' }).format(new Date());
+        const formatear = (fecha: string) => new Intl.DateTimeFormat('es-HN', { dateStyle: 'long', timeZone: 'UTC' })
+            .format(new Date(fecha + 'T00:00:00Z'));
         const campos = [
             ['Cuenta de venta', moto.cuenta], ['Fecha de venta', moto.fecha_venta],
             ['Tipo de venta', Number(moto.tipo_venta) === 1 ? 'Contado' : Number(moto.tipo_venta) === 2 ? 'Crédito' : '—'],
@@ -92,7 +115,10 @@ export class PermisosMotocicletasService {
         <h1>Constancia para circular sin placa</h1>
         <p>Surtidora Laínez hace constar que vendió a <strong>${escaparHtml(moto.cliente)}</strong>,
         con documento de identidad <strong>${escaparHtml(moto.identidad)}</strong>, la motocicleta descrita a continuación.</p>
-        <table>${filas}</table><p>Se extiende la presente constancia de venta el ${escaparHtml(fecha)}, para los trámites correspondientes ante el Instituto de la Propiedad.</p>
+        <table>${filas}</table>
+        <p><strong>Fecha de registro:</strong> ${escaparHtml(formatear(permiso.registrado))}<br>
+        <strong>Fecha de vencimiento:</strong> ${escaparHtml(formatear(permiso.vence))}</p>
+        <p>Se extiende esta constancia de venta para los trámites correspondientes ante el Instituto de la Propiedad.</p>
         <div class="firma"><img alt="Firma de Gerencia General" src="${firma}"><strong>Lic. Geronimo Santos</strong><br>Gerente General</div>
         </body></html>`);
     }
@@ -109,9 +135,21 @@ export class PermisosMotocicletasController {
     }
 
     @Get(':id/pdf')
+    @Header('Cache-Control', 'no-store')
     async pdf(@Req() request: { user: { id: number } }, @Param('id') id: string) {
         await this.permisos.verificarAccesoModulo(request.user.id, 'tilk');
-        return new StreamableFile(await this.servicio.pdf(id), {
+        return this.archivo(id, false);
+    }
+
+    @Post(':id/pdf')
+    @Header('Cache-Control', 'no-store')
+    async registrar(@Req() request: { user: { id: number } }, @Param('id') id: string) {
+        await this.permisos.verificarAccesoModulo(request.user.id, 'tilk');
+        return this.archivo(id, true);
+    }
+
+    private async archivo(id: string, registrar: boolean) {
+        return new StreamableFile(await this.servicio.pdf(id, registrar), {
             type: 'application/pdf', disposition: 'inline; filename="constancia-motocicleta-' + id + '.pdf"',
         });
     }
