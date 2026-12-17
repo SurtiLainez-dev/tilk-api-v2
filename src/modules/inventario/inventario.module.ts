@@ -17,6 +17,7 @@ import { PermisosModule } from '../../common/permisos/permisos.module.js';
 import { SeriesFacturacionController } from './series-facturacion.controller.js';
 import { SeriesFacturacionService } from './series-facturacion.service.js';
 import { ConfiguracionPreciosService } from './precios/configuracion-precios.service.js';
+import { PermisosMotocicletasController, PermisosMotocicletasService } from './permisos-motocicletas.js';
 
 @Module({
     imports: [
@@ -28,6 +29,7 @@ import { ConfiguracionPreciosService } from './precios/configuracion-precios.ser
     controllers: [
         InventarioController,
         SeriesFacturacionController,
+        PermisosMotocicletasController,
     ],
 
     providers: [
@@ -35,6 +37,7 @@ import { ConfiguracionPreciosService } from './precios/configuracion-precios.ser
         InventarioStockService,
         SeriesFacturacionService,
         ConfiguracionPreciosService,
+        PermisosMotocicletasService,
     ],
 
     exports: [
