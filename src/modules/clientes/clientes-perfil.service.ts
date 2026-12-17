@@ -11,13 +11,12 @@ const enumerados = new Map(Object.entries({
     tipo_vivienda: ['CASA PROPIA', 'CASA FAMILIAR', 'CONDOMINIO DE APARTAMENTOS', 'APARTAMENTOS', 'GUARDERIA', 'CUARTO'],
 }));
 const numeros = new Map(Object.entries({
-    salario: 9999999.99, porcentaje_datos: 99.9, cuanto_puede_pagar: 999999.99,
+    salario: 9999999.99, cuanto_puede_pagar: 999999.99,
     cant_hijos: 2147483647, cant_dependientes: 2147483647, total_otros_ingresos: 999999.99,
 }));
 const binarios = ['is_trabaja', 'is_casa', 'contrato_laboral'];
-const camposJson = ['detalles', 'archivos', 'telefonos', 'direcciones', 'notas'];
 const camposEditables = [
-    ...textos.keys(), ...enumerados.keys(), ...numeros.keys(), ...binarios, ...camposJson,
+    ...textos.keys(), ...enumerados.keys(), ...numeros.keys(), ...binarios,
     'estado_civil', 'sexo', 'fecha_nacimiento',
 ];
 
@@ -45,22 +44,12 @@ function vivienda(valor: unknown): string | undefined {
         ?? (clave === 'CUARTO COMPARTIDO' ? 'CUARTO' : undefined);
 }
 
-function parsearCampo(campo: string, valor: unknown): unknown {
+function parsearCampo(campo: string, valor: unknown): string | number | null {
     const limite = textos.get(campo);
     const maximo = numeros.get(campo);
     const opciones = enumerados.get(campo);
     const invalidar = () => new BadRequestException('El campo ' + campo + ' es inválido o no se puede editar.');
     const booleano = binarios.includes(campo);
-    if (camposJson.includes(campo)) {
-        if (valor === null || valor === '') return null;
-        try {
-            const json = typeof valor === 'string' ? JSON.parse(valor) : valor;
-            if (json && typeof json === 'object') return json;
-        } catch {
-            throw invalidar();
-        }
-        throw invalidar();
-    }
     if (limite === undefined && maximo === undefined && !opciones && !booleano
         && !['estado_civil', 'sexo', 'fecha_nacimiento'].includes(campo)) throw invalidar();
     if (valor !== null && !['string', 'number', 'boolean'].includes(typeof valor)) throw invalidar();
@@ -72,7 +61,7 @@ function parsearCampo(campo: string, valor: unknown): unknown {
     if (limite !== undefined && typeof valor === 'string' && texto.length <= limite
         && (campo !== 'email' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(texto))) return texto;
     if (maximo !== undefined) {
-        const precision = campo.startsWith('cant_') ? /^\d+$/ : campo === 'porcentaje_datos' ? /^\d+(\.\d)?$/ : /^\d+(\.\d{1,2})?$/;
+        const precision = campo.startsWith('cant_') ? /^\d+$/ : /^\d+(\.\d{1,2})?$/;
         if (precision.test(texto) && Number(texto) <= maximo) return Number(texto);
     }
     if (booleano) {
@@ -120,14 +109,14 @@ function interpretarDetalles(raw: unknown): Record<string, string | number | nul
     ]) {
         if (!detalles.has(etiqueta)) continue;
         const valor = String(detalles.get(etiqueta)).trim();
-        update[campo] = !valor || (campo === 'nombre_conyugue' && valor === '*') ? null : String(parsearCampo(campo, valor));
+        update[campo] = !valor || (campo === 'nombre_conyugue' && valor === '*') ? null : parsearCampo(campo, valor);
     }
     const monto = (etiqueta: string) => Number(String(detalles.get(etiqueta)).replace(/[^0-9.]/g, ''));
     for (const [etiqueta, campo] of [
         ['CANTIDAD DE HIJOS', 'cant_hijos'], ['CANTIDAD DE DEPENDIENTES', 'cant_dependientes'],
         ['TOTAL DE OTROS INGRESOS', 'total_otros_ingresos'],
     ]) {
-        if (detalles.has(etiqueta)) update[campo] = Number(parsearCampo(campo, monto(etiqueta)));
+        if (detalles.has(etiqueta)) update[campo] = parsearCampo(campo, monto(etiqueta));
     }
     if (!detalles.has('CANTIDAD DE HIJOS') && valorBinario(detalles.get('HIJOS')) === 0) update.cant_hijos = 0;
     if (detalles.has('OTROS INGRESOS')) {
