@@ -3,6 +3,9 @@ import {
     Controller,
     Body,
     Get,
+    Header,
+    Param,
+    Patch,
     Post,
     Query,
     Req,
@@ -22,6 +25,19 @@ export class ClientesController {
     @Get('buscar')
     buscar(@Query('buscar') buscar: string) {
         return this.clientesBusquedaService.buscar(buscar);
+    }
+
+    @Get('perfil/:id/edicion')
+    @Header('Cache-Control', 'no-store')
+    async obtenerEdicion(@Req() request: { user: { id: number } }, @Param('id') id: string) {
+        await this.permisos.verificarAccesoModulo(request.user.id, 'tilk');
+        return this.perfiles.obtenerEdicion(id);
+    }
+
+    @Patch('perfil/:id/edicion')
+    async editarCampos(@Req() request: { user: { id: number } }, @Param('id') id: string, @Body() cambios: unknown) {
+        await this.permisos.verificarAccesoModulo(request.user.id, 'tilk');
+        return this.perfiles.editarCampos(id, cambios);
     }
 
     @Post('perfil/campo')
