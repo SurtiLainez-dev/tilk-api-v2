@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
 import { actualizarMensajeInterno, obtenerConversacionInterna, usuarioInterno } from '../chat-interno/chat-interno-mensajes.js';
 
+const RESPONSABLE_IT = '2';
+
 @Injectable()
 export class TkTicketsService {
     constructor(private readonly db: DataSource, private readonly spaces: SpacesService) {}
@@ -131,6 +133,7 @@ export class TkTicketsService {
         return { ...ticket, actividad, etiquetas, usuario_id: String(usuario), administrador,
             puede_etiquetar: administrador || ticket.responsable_id === String(usuario),
             puede_editar_inicio: administrador || ticket.responsable_id === String(usuario), puede_tomar: Boolean((agente || administrador) && !ticket.responsable_id && ticket.estado === 'PENDIENTE'),
+            autoauditoria_al_tomar: administrador && String(usuario) === RESPONSABLE_IT,
             puede_asignar: Boolean(administrador && !ticket.responsable_id && ticket.estado === 'PENDIENTE'),
             puede_entregar: ticket.responsable_id === String(usuario) && ['RECIBIDO','TRABAJANDO'].includes(ticket.estado),
             puede_auditar: ticket.auditor_id === String(usuario) && ticket.estado === 'CERRADA_POR_EL_USUARIO' };
@@ -150,11 +153,15 @@ export class TkTicketsService {
             if (!agente && !administrador) throw new ForbiddenException('Agente de tickets requerido.');
             if (!administrador && (body.responsable_id != null || body.auditor_id != null)) throw new ForbiddenException('Solo administración puede asignar tickets.');
             const responsable = body.responsable_id == null ? String(usuario) : this.id(body.responsable_id);
-            const auditor = body.auditor_id == null ? (agente ? String(agente.auditor_id) : null) : this.id(body.auditor_id);
-            if (!auditor || responsable === auditor) throw new BadRequestException('Selecciona un auditor activo distinto al responsable.');
+            const autoauditoria = administrador && String(usuario) === RESPONSABLE_IT && responsable === RESPONSABLE_IT;
+            const auditor = autoauditoria ? RESPONSABLE_IT : body.auditor_id == null
+                ? (agente ? String(agente.auditor_id) : null) : this.id(body.auditor_id);
+            if (!auditor || (!autoauditoria && responsable === auditor)) {
+                throw new BadRequestException('Selecciona un auditor activo distinto al responsable.');
+            }
             if (administrador) {
                 const activos = await db.query(`SELECT u.id FROM users u WHERE u.id IN (?,?) AND ${usuarioInterno}`, [responsable, auditor]);
-                if (activos.length !== 2) throw new BadRequestException('Selecciona dos usuarios internos activos.');
+                if (activos.length !== (autoauditoria ? 1 : 2)) throw new BadRequestException('Selecciona dos usuarios internos activos.');
             }
             const fila = await this.bloquear(db, id);
             if (fila.assigned_to_user_id || fila.estado !== 'PENDIENTE') throw new ConflictException('El ticket ya no está disponible.');
@@ -167,8 +174,13 @@ export class TkTicketsService {
             const estado = await this.estado(db, 'RECIBIDO');
             await db.query(`UPDATE t_k_tasks SET assigned_to_user_id=?,auditor_id=?,t_k_task_category_id=?,t_k_task_priority_id=?,
                 t_k_task_status_id=?,fecha_inicio=COALESCE(fecha_inicio,CURDATE()),updated_at=NOW() WHERE id=?`, [responsable,auditor,categoria,prioridad,estado,id]);
+            // task_id y user_id forman una clave única. El auditor también queda en t_k_tasks.
             await db.query(`INSERT INTO t_k_task_users (task_id,user_id,rol,es_responsable,puede_comentar,puede_editar,puede_cerrar,created_at,updated_at)
-                VALUES (?,?,'RESPONSABLE',1,1,1,0,NOW(),NOW()), (?,?,'AUDITOR',0,1,0,1,NOW(),NOW())`, [id,responsable,id,auditor]);
+                VALUES (?,?,'RESPONSABLE',1,1,1,?,NOW(),NOW())`, [id,responsable,Number(autoauditoria)]);
+            if (!autoauditoria) {
+                await db.query(`INSERT INTO t_k_task_users (task_id,user_id,rol,es_responsable,puede_comentar,puede_editar,puede_cerrar,created_at,updated_at)
+                    VALUES (?,?,'AUDITOR',0,1,0,1,NOW(),NOW())`, [id,auditor]);
+            }
             await db.query('INSERT INTO t_k_task_tag_items (task_id,tag_id,created_at,updated_at) VALUES ' +
                 etiquetas.map(() => '(?,?,NOW(),NOW())').join(','), etiquetas.flatMap(tag => [id,tag]));
             if (fila.captura?.length) {

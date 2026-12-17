@@ -59,4 +59,23 @@ describe('Visibilidad y aviso de tickets', () => {
             ['784','17','Captura del ticket.png',expect.any(String),expect.stringContaining('tk/tickets/'),'png','image/png',captura.length,null]);
         expect(query).toHaveBeenCalledWith('UPDATE t_k_ticket_ingresos SET captura=NULL WHERE task_id=?', ['784']);
     });
+
+    it('permite que el administrador de IT conserve los dos roles al tomar su ticket', async () => {
+        const query = vi.fn(async (sql: string) => {
+            if (sql.startsWith('SELECT id FROM users WHERE id=')) return [{ id: 2 }];
+            if (sql.includes('FROM t_k_agentes_tickets')) return [];
+            if (sql.includes('WHERE u.id IN')) return [{ id: 2 }];
+            if (sql.includes('FOR UPDATE')) return [{ assigned_to_user_id: null, estado: 'PENDIENTE', creador_id: '2', cod: 'TKT-PRUEBA' }];
+            if (sql.includes('FROM t_k_task_')) return [{ id: 1 }];
+            return { insertId: 101 };
+        });
+        const db = { transaction: (fn: (manager: { query: typeof query }) => unknown) => fn({ query }) };
+        const servicio = new TkTicketsService(db as unknown as DataSource, {} as SpacesService);
+        await servicio.tomar(2, '784', { categoria: '1', prioridad: '1', etiquetas: ['1'] });
+        expect(query).toHaveBeenCalledWith(expect.stringContaining('UPDATE t_k_tasks SET assigned_to_user_id'),
+            ['2', '2', '1', '1', 1, '784']);
+        const participantes = query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO t_k_task_users'));
+        expect(participantes).toHaveLength(1);
+        expect(query).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO t_k_task_users'), ['784', '2', 1]);
+    });
 });
