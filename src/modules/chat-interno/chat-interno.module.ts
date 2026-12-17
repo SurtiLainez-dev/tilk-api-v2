@@ -6,7 +6,7 @@ import { DataSource } from 'typeorm';
 import type { AuthenticatedRequest } from '../../auth/guards/passport-auth.guard.js';
 import { SpacesService } from '../spaces/spaces.service.js';
 
-const interno = 'u.estado=1 AND u.cliente_id IS NULL AND (u.tipo_usuario_id=1 OR u.colaborador_id IS NOT NULL)';
+import { actualizarMensajeInterno, obtenerConversacionInterna, usuarioInterno as interno } from './chat-interno-mensajes.js';
 
 function idValido(valor: unknown): string {
     if (typeof valor !== 'string' || !/^[1-9]\d{0,19}$/.test(valor) || BigInt(valor) > 18446744073709551615n) {
@@ -69,11 +69,8 @@ class ChatInternoController {
         if (usuario === destinatario) throw new BadRequestException('Selecciona otro usuario.');
         const [otro] = await this.db.query(`SELECT u.usuario nombre FROM users u WHERE u.id=? AND ${interno}`, [destinatario]);
         if (!otro) throw new ForbiddenException();
-        const [a, b] = BigInt(usuario) < BigInt(destinatario) ? [usuario, destinatario] : [destinatario, usuario];
-        await this.db.query(`INSERT INTO chat_conversaciones (usuario_a_id,usuario_b_id) VALUES (?,?)
-            ON DUPLICATE KEY UPDATE id=id`, [a, b]);
-        const [fila] = await this.db.query('SELECT id FROM chat_conversaciones WHERE usuario_a_id=? AND usuario_b_id=?', [a, b]);
-        return { id: String(fila.id), nombre: otro.nombre };
+        const id = await obtenerConversacionInterna(this.db.manager, usuario, destinatario);
+        return { id, nombre: otro.nombre };
     }
 
     @Get('conversaciones/:id/mensajes')
@@ -83,8 +80,11 @@ class ChatInternoController {
         await this.conversacion(id, usuario);
         const cursor = antes ? idValido(antes) : null;
         const filas: Array<{ id: string; autor_id: string; contenido: string | null; created_at: Date;
-            recibido_at: Date | null; leido_at: Date | null; clave_original: string | null }> = await this.db.query(`SELECT m.id,m.autor_id,m.contenido,m.created_at,r.recibido_at,r.leido_at,f.clave_original
+            recibido_at: Date | null; leido_at: Date | null; clave_original: string | null }> = await this.db.query(`SELECT m.id,m.autor_id,m.contenido,m.created_at,r.recibido_at,r.leido_at,f.clave_original, CAST(original.id AS CHAR) respuesta_id,
+            CAST(original.autor_id AS CHAR) respuesta_autor_id, LEFT(original.contenido,160) respuesta_texto
             FROM chat_mensajes m JOIN chat_confirmaciones r ON r.mensaje_id=m.id
+            LEFT JOIN chat_respuestas cr ON cr.mensaje_id=m.id
+            LEFT JOIN chat_mensajes original ON original.id=cr.original_id AND original.conversacion_id=m.conversacion_id
             LEFT JOIN chat_adjuntos a ON a.mensaje_id=m.id AND a.posicion=0
             LEFT JOIN tdrive_archivos f ON f.id=a.archivo_id AND f.estado='DISPONIBLE'
             WHERE m.conversacion_id=? AND (? IS NULL OR m.id<?) ORDER BY m.id DESC LIMIT 50`, [id, cursor, cursor]);
@@ -95,8 +95,8 @@ class ChatInternoController {
     }
 
     @Post('conversaciones/:id/mensajes')
-    @UseInterceptors(FileInterceptor('imagen', { limits: { fileSize: 8_000_000, files: 1, fields: 2, fieldSize: 20_000 } }))
-    async enviar(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Body() body: { contenido?: string; envio_uuid?: string },
+    @UseInterceptors(FileInterceptor('imagen', { limits: { fileSize: 8_000_000, files: 1, fields: 3, fieldSize: 20_000 } }))
+    async enviar(@Req() req: AuthenticatedRequest, @Param('id') id: string, @Body() body: { contenido?: string; envio_uuid?: string; respuesta_id?: string },
         @UploadedFile() archivo?: { buffer: Buffer; originalname: string }) {
         const usuario = await this.usuario(req);
         const chat = await this.conversacion(id, usuario);
@@ -108,15 +108,26 @@ class ChatInternoController {
         }
         const [otro] = await this.db.query(`SELECT u.id FROM users u WHERE u.id=? AND ${interno}`, [destinatario]);
         if (!otro) throw new ForbiddenException();
+        const respuesta = body?.respuesta_id == null ? null : idValido(body.respuesta_id);
+        if (respuesta) {
+            const [original] = await this.db.query('SELECT id FROM chat_mensajes WHERE id=? AND conversacion_id=?', [respuesta, id]);
+            if (!original) throw new BadRequestException('El mensaje citado no pertenece a esta conversación.');
+        }
         const imagen = archivo ? await this.subirImagen(archivo) : null;
         const guardado = await this.db.transaction(async manager => {
             await manager.query('SELECT id FROM chat_conversaciones WHERE id=? FOR UPDATE', [id]);
+            const [previo] = await manager.query('SELECT id FROM chat_mensajes WHERE autor_id=? AND envio_uuid=?', [usuario, uuid]);
             await manager.query(`INSERT INTO chat_mensajes (conversacion_id,autor_id,envio_uuid,contenido) VALUES (?,?,?,?)
                 ON DUPLICATE KEY UPDATE id=id`, [id, usuario, uuid, contenido]);
             const [mensaje] = await manager.query('SELECT id,conversacion_id,contenido FROM chat_mensajes WHERE autor_id=? AND envio_uuid=?', [usuario, uuid]);
             if (String(mensaje.conversacion_id) !== id || mensaje.contenido !== contenido) {
                 throw new BadRequestException('El identificador pertenece a otro envío.');
             }
+            if (!previo && respuesta) {
+                await manager.query('INSERT INTO chat_respuestas (mensaje_id,original_id) VALUES (?,?)', [mensaje.id, respuesta]);
+            }
+            const [cita] = await manager.query('SELECT CAST(original_id AS CHAR) id FROM chat_respuestas WHERE mensaje_id=?', [mensaje.id]);
+            if ((cita?.id ?? null) !== respuesta) throw new BadRequestException('El identificador pertenece a otra respuesta.');
             const [adjunto] = await manager.query(`SELECT f.clave_original, f.sha256 FROM chat_adjuntos a
                 JOIN tdrive_archivos f ON f.id=a.archivo_id WHERE a.mensaje_id=? AND a.posicion=0`, [mensaje.id]);
             if (adjunto && (!imagen || !imagen.hash.equals(adjunto.sha256))) {
@@ -132,9 +143,7 @@ class ChatInternoController {
                     [drive.insertId, usuario, imagen.nombre, imagen.mime, imagen.bytes, imagen.hash, imagen.bucket, imagen.clave, imagen.clave]);
                 await manager.query('INSERT INTO chat_adjuntos (mensaje_id,archivo_id,posicion) VALUES (?,?,0)', [mensaje.id, archivoDrive.insertId]);
             }
-            await manager.query(`INSERT INTO chat_confirmaciones (mensaje_id,usuario_id) VALUES (?,?)
-                ON DUPLICATE KEY UPDATE mensaje_id=mensaje_id`, [mensaje.id, destinatario]);
-            await manager.query('UPDATE chat_conversaciones SET ultima_actividad_at=GREATEST(ultima_actividad_at,(SELECT created_at FROM chat_mensajes WHERE id=?)) WHERE id=?', [mensaje.id, id]);
+            await actualizarMensajeInterno(manager, id, String(mensaje.id), String(destinatario));
             return { id: String(mensaje.id), clave: adjunto?.clave_original ?? imagen?.clave };
         }).catch(async error => {
             if (imagen) await this.eliminarImagenTemporal(imagen);

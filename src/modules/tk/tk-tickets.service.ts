@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DataSource, EntityManager } from 'typeorm';
+import { actualizarMensajeInterno, obtenerConversacionInterna, usuarioInterno } from '../chat-interno/chat-interno-mensajes.js';
 
 @Injectable()
 export class TkTicketsService {
@@ -28,13 +29,13 @@ export class TkTicketsService {
         return fila;
     }
 
-    private async administrar(usuario: number) {
+    private async esAdministrador(usuario: number) {
         const [fila] = await this.db.query('SELECT id FROM users WHERE id=? AND tipo_usuario_id=1 AND estado=1', [usuario]);
-        if (!fila) throw new ForbiddenException('Solo un administrador puede gestionar agentes.');
+        return Boolean(fila);
     }
 
     async guardarAgente(usuario: number, agente: string, body: { auditor_id?: unknown; activo?: unknown }) {
-        await this.administrar(usuario);
+        if (!await this.esAdministrador(usuario)) throw new ForbiddenException('Solo un administrador puede gestionar agentes.');
         const agenteId = this.id(agente);
         const auditor = this.id(body.auditor_id);
         if (agenteId === auditor || typeof body.activo !== 'boolean') {
@@ -85,29 +86,31 @@ export class TkTicketsService {
     }
 
     async bandeja(usuario: number) {
-        const agente = await this.agente(this.db.manager, usuario);
+        const [agente, administrador] = await Promise.all([this.agente(this.db.manager, usuario), this.esAdministrador(usuario)]);
         const tickets = await this.db.query(`SELECT CAST(t.id AS CHAR) id,t.cod,t.titulo,s.cod estado,
             CAST(t.assigned_to_user_id AS CHAR) responsable_id,CAST(t.auditor_id AS CHAR) auditor_id
-            FROM t_k_ticket_ingresos i JOIN t_k_tasks t ON t.id=i.task_id
+            FROM t_k_tasks t LEFT JOIN t_k_ticket_ingresos i ON t.id=i.task_id
             JOIN t_k_task_statuses s ON s.id=t.t_k_task_status_id
-            WHERE t.deleted_at IS NULL AND (t.requested_by_user_id=? OR t.assigned_to_user_id=? OR t.auditor_id=?
+            WHERE t.deleted_at IS NULL AND t.es_ticket=1 AND (i.task_id IS NOT NULL OR t.cod LIKE 'TKT-%')
+                AND (t.created_by_user_id=? OR t.requested_by_user_id=? OR t.assigned_to_user_id=? OR t.auditor_id=?
                 OR (?=1 AND t.assigned_to_user_id IS NULL))
-            ORDER BY (t.assigned_to_user_id IS NULL) DESC,t.id DESC LIMIT 100`, [usuario,usuario,usuario,Number(Boolean(agente))]);
-        return { tickets, es_agente: Boolean(agente) };
+            ORDER BY (t.assigned_to_user_id IS NULL) DESC,t.id DESC LIMIT 100`, [usuario,usuario,usuario,usuario,Number(Boolean(agente || administrador))]);
+        return { tickets, es_agente: Boolean(agente), ve_cola_soporte: Boolean(agente || administrador) };
     }
 
     async detalle(usuario: number, id: string) {
-        const agente = await this.agente(this.db.manager, usuario);
+        const [agente, administrador] = await Promise.all([this.agente(this.db.manager, usuario), this.esAdministrador(usuario)]);
         const [ticket] = await this.db.query(`SELECT CAST(t.id AS CHAR) id,t.cod,t.titulo,t.detalle,s.cod estado,
             CAST(t.assigned_to_user_id AS CHAR) responsable_id,CAST(t.auditor_id AS CHAR) auditor_id,
             i.ruta_origen,REPLACE(TO_BASE64(i.captura),CHAR(10),'') captura
-            FROM t_k_ticket_ingresos i JOIN t_k_tasks t ON t.id=i.task_id JOIN t_k_task_statuses s ON s.id=t.t_k_task_status_id
-            WHERE t.id=? AND t.deleted_at IS NULL AND (t.requested_by_user_id=? OR t.assigned_to_user_id=? OR t.auditor_id=?
-                OR (?=1 AND t.assigned_to_user_id IS NULL))`, [this.id(id),usuario,usuario,usuario,Number(Boolean(agente))]);
+            FROM t_k_tasks t LEFT JOIN t_k_ticket_ingresos i ON t.id=i.task_id JOIN t_k_task_statuses s ON s.id=t.t_k_task_status_id
+            WHERE t.id=? AND t.deleted_at IS NULL AND t.es_ticket=1 AND (i.task_id IS NOT NULL OR t.cod LIKE 'TKT-%')
+                AND (t.created_by_user_id=? OR t.requested_by_user_id=? OR t.assigned_to_user_id=? OR t.auditor_id=?
+                OR (?=1 AND t.assigned_to_user_id IS NULL))`, [this.id(id),usuario,usuario,usuario,usuario,Number(Boolean(agente || administrador))]);
         if (!ticket) throw new NotFoundException('Ticket no encontrado.');
         const actividad = await this.db.query(`SELECT accion,detalle,created_at FROM t_k_task_activities
             WHERE task_id=? ORDER BY id DESC LIMIT 40`, [ticket.id]);
-        return { ...ticket, actividad, puede_tomar: Boolean(agente && !ticket.responsable_id),
+        return { ...ticket, actividad, puede_tomar: Boolean(agente && !ticket.responsable_id && ticket.estado === 'PENDIENTE'),
             puede_entregar: ticket.responsable_id === String(usuario) && ['RECIBIDO','TRABAJANDO'].includes(ticket.estado),
             puede_auditar: ticket.auditor_id === String(usuario) && ticket.estado === 'CERRADA_POR_EL_USUARIO' };
     }
@@ -139,6 +142,7 @@ export class TkTicketsService {
             await db.query('INSERT INTO t_k_task_tag_items (task_id,tag_id,created_at,updated_at) VALUES ' +
                 etiquetas.map(() => '(?,?,NOW(),NOW())').join(','), etiquetas.flatMap(tag => [id,tag]));
             await this.actividad(db,id,usuario,'TICKET_TOMADO','Ticket asignado y clasificado.');
+            await this.avisarApertura(db, usuario, fila.creador_id, fila.cod);
             return { ok: true };
         });
     }
@@ -166,11 +170,26 @@ export class TkTicketsService {
     }
 
     private async bloquear(db: EntityManager, id: string) {
-        const [fila] = await db.query(`SELECT t.assigned_to_user_id,t.auditor_id,s.cod estado
-            FROM t_k_ticket_ingresos i JOIN t_k_tasks t ON t.id=i.task_id JOIN t_k_task_statuses s ON s.id=t.t_k_task_status_id
-            WHERE t.id=? AND t.deleted_at IS NULL FOR UPDATE`, [id]);
+        const [fila] = await db.query(`SELECT t.assigned_to_user_id,t.auditor_id,s.cod estado,t.cod,
+            CAST(COALESCE(t.created_by_user_id,t.requested_by_user_id) AS CHAR) creador_id
+            FROM t_k_tasks t LEFT JOIN t_k_ticket_ingresos i ON t.id=i.task_id JOIN t_k_task_statuses s ON s.id=t.t_k_task_status_id
+            WHERE t.id=? AND t.deleted_at IS NULL AND t.es_ticket=1 AND (i.task_id IS NOT NULL OR t.cod LIKE 'TKT-%') FOR UPDATE`, [id]);
         if (!fila) throw new NotFoundException('Ticket no encontrado.');
         return fila;
+    }
+
+    private async avisarApertura(db: EntityManager, usuario: number, creador: string | null, codigo: string) {
+        const autor = String(usuario);
+        if (!creador || creador === autor) return;
+        const usuarios: { id: string; nombre: string }[] = await db.query(`
+            SELECT CAST(u.id AS CHAR) id, COALESCE(NULLIF(TRIM(CONCAT_WS(' ',c.nombres,c.apellidos)),''),u.usuario) nombre
+            FROM users u LEFT JOIN colaboradors c ON c.id=u.colaborador_id WHERE u.id IN (?,?) AND ${usuarioInterno}`, [autor, creador]);
+        const agente = usuarios.find(fila => fila.id === autor);
+        if (!agente || usuarios.length !== 2) return;
+        const conversacion = await obtenerConversacionInterna(db, autor, creador);
+        const mensaje = await db.query('INSERT INTO chat_mensajes (conversacion_id,autor_id,envio_uuid,contenido) VALUES (?,?,?,?)',
+            [conversacion, autor, randomUUID(), agente.nombre + ' ha abierto tu ticket ' + codigo + '.']);
+        await actualizarMensajeInterno(db, conversacion, String(mensaje.insertId), creador);
     }
 
     private async estado(db: EntityManager, codigo: string) {
