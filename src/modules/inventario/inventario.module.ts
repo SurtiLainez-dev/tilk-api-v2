@@ -19,6 +19,8 @@ import { SeriesFacturacionService } from './series-facturacion.service.js';
 import { ConfiguracionPreciosService } from './precios/configuracion-precios.service.js';
 import { PermisosMotocicletasController, PermisosMotocicletasService } from './permisos-motocicletas.js';
 
+import { ArticulosEdicionController } from './articulos-edicion.controller.js';
+
 @Module({
     imports: [
         CajaModule,
@@ -28,6 +30,7 @@ import { PermisosMotocicletasController, PermisosMotocicletasService } from './p
 
     controllers: [
         InventarioController,
+        ArticulosEdicionController,
         SeriesFacturacionController,
         PermisosMotocicletasController,
     ],
