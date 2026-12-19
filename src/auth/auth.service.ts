@@ -23,6 +23,8 @@ interface LaravelAuthResponse {
 
 @Injectable()
 export class AuthService {
+    private readonly validaciones = new Map<string, Promise<AuthenticatedUser>>();
+
     constructor(
         private readonly configService: ConfigService,
     ) {}
@@ -53,7 +55,16 @@ export class AuthService {
         return this.validarToken(token);
     }
 
-    async validarToken(token: string): Promise<AuthenticatedUser> {
+    validarToken(token: string): Promise<AuthenticatedUser> {
+        const enCurso = this.validaciones.get(token);
+        if (enCurso) return enCurso;
+
+        const validacion = this.consultarToken(token).finally(() => this.validaciones.delete(token));
+        this.validaciones.set(token, validacion);
+        return validacion;
+    }
+
+    private async consultarToken(token: string): Promise<AuthenticatedUser> {
         const baseUrl = this.configService.get<string>('LARAVEL_API_URL');
         const serviceKey = this.configService.get<string>('TILK_SERVICE_KEY');
 
@@ -64,6 +75,10 @@ export class AuthService {
         }
 
         const url = `${baseUrl.replace(/\/+$/, '')}/auth/validar-token`;
+        const configurado = Number(this.configService.get('LARAVEL_TOKEN_TIMEOUT_MS') ?? 5000);
+        const timeout = Number.isInteger(configurado) && configurado >= 1000 && configurado <= 15000
+            ? configurado
+            : 5000;
 
         let response: Response;
 
@@ -75,7 +90,7 @@ export class AuthService {
                     Authorization: `Bearer ${token}`,
                     'X-Tilk-Service-Key': serviceKey,
                 },
-                signal: AbortSignal.timeout(5000),
+                signal: AbortSignal.timeout(timeout),
                 redirect: 'error',
             });
         } catch {
